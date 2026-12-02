@@ -1,8 +1,8 @@
-import danaHeroEditorial from '../assets/images/dana_hero_editorial_1796170821020.jpg';
-import danaTearyEyedVinyl from '../assets/images/dana_teary_eyed_vinyl_1796170820815.jpg';
-import danaLiveStageSwiss from '../assets/images/dana_live_stage_swiss_1796170820048.jpg';
-import danaBedroomDemo from '../assets/images/dana_bedroom_demo_session_1796170821434.jpg';
-import danaFutureDaughtersPress from '../assets/images/dana_future_daughters_press_1796170821490.jpg';
+import danaHeroEditorial from '../assets/images/dana_hero_editorial_1796218744815.jpg';
+import danaTearyEyedVinyl from '../assets/images/dana_teary_eyed_vinyl_1796218744350.jpg';
+import danaLiveStageSwiss from '../assets/images/dana_live_stage_swiss_1796218745104.jpg';
+import danaBedroomDemo from '../assets/images/dana_bedroom_demo_1796218746372.jpg';
+import danaFutureDaughtersPress from '../assets/images/dana_future_daughters_1796218745702.jpg';
 
 /**
  * Official DANA (Dana Burkhard) curated visual assets bundled via Vite.
