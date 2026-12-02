@@ -11,7 +11,6 @@ import {
   AnimatedCounter,
   AudioEqualizer,
   EmberCanvas,
-  MagneticButton,
   RevealOnScroll,
   TiltCard,
   TourMarquee,
@@ -31,11 +30,12 @@ export const HomePage: React.FC<HomePageProps> = ({
   onSelectRelease,
   onSelectShow,
 }) => {
-  const { releases, shows, cities, offers, artistProfile, siteSettings } = useDatabase();
+  const { releases, shows, cities, offers, artistProfile, siteSettings, openOrderRequest } =
+    useDatabase();
   const { currentUser, memberProfile } = useAuth();
 
-  const latestRelease = releases[0];
-  const tearyEyedAlbum = releases.find((r) => r.slug === 'teary-eyed') || releases[1] || latestRelease;
+  const latestRelease = releases.find((r) => r.slug === 'somewhere') || releases[0];
+  const likeAGirlAlbum = releases.find((r) => r.slug === 'like-a-girl') || releases[0];
   const featuredReleases = releases.slice(0, 4);
   const upcomingShows = shows.filter((s) => s.status !== 'past').slice(0, 4);
   const activeOffers = offers.filter((o) => o.status === 'approved').slice(0, 3);
@@ -45,23 +45,23 @@ export const HomePage: React.FC<HomePageProps> = ({
     : cities[0];
 
   const marqueeStops = [
+    'New Album «Like A Girl» · Spring 2027',
+    'Plattentaufe Mühle Hunziken · 30.04.2027',
     'Adelboden Live · March 2027',
-    'New Single "Somewhere" Out Now',
-    'Teary-Eyed · Mouthwatering Records',
-    'Biel/Bienne · Zurich · Bern · Berlin',
-    'Montreux Jazz Festival Alumni',
+    'Limited Colored Vinyl / CD Pre-Order',
+    'Montreux Jazz Festival Alumni (2023 & 2025)',
     'SRF 3 Best Talent · Swiss Music Award Nominee',
-    'TikTok Bedroom Demos @danamusic.ch',
-    '200+ Live Concerts Across CH & DE',
+    'Teary-Eyed & Future Daughters · Mouthwatering Records',
+    '200+ Live Concerts Across Europe',
   ];
 
   return (
     <div className="space-y-16 pb-16">
       <SEOHead
         title="DANA — Official Music, Swiss Tour & Diary Club"
-        description="Official home of Swiss pop & soul singer-songwriter DANA (Dana Burkhard) on officialdanamusic.online. Stream Teary-Eyed, Future Daughters, and Somewhere, view Adelboden Live 2027 & tour dates, and join the Diary Club."
+        description="Official home of Swiss pop & soul singer-songwriter DANA (Dana Burkhard) on officialdanamusic.online. Third album «Like A Girl» out Spring 2027, Mühle Hunziken Plattentaufe (30.04.2027), Teary-Eyed, and Diary Club."
         canonicalPath="/"
-        ogImage={ARTIST_MEDIA.heroEditorial}
+        ogImage={ARTIST_MEDIA.officialHeroFretz}
         schemaJson={{
           '@type': 'MusicGroup',
           name: 'DANA',
@@ -75,22 +75,24 @@ export const HomePage: React.FC<HomePageProps> = ({
           sameAs: [
             siteSettings.socialLinks?.spotify,
             siteSettings.socialLinks?.appleMusic,
+            siteSettings.socialLinks?.youtube,
             siteSettings.socialLinks?.instagram,
             siteSettings.socialLinks?.tiktok,
+            siteSettings.socialLinks?.facebook,
           ].filter(Boolean),
         }}
       />
 
-      {/* HERO SECTION: Full-Bleed 35mm Editorial Showcase */}
+      {/* HERO SECTION: Full-Bleed Official Portrait Showcase */}
       <section className="relative -mt-4 overflow-hidden rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)] shadow-2xl">
         <div className="absolute inset-0">
           <img
-            src={ARTIST_MEDIA.heroEditorial}
-            alt="DANA seated by sunlit Biel/Bienne window with acoustic guitar"
+            src={ARTIST_MEDIA.officialHeroFretz}
+            alt="DANA (Dana Burkhard) — official portrait photographed by Andrin Fretz"
             referrerPolicy="no-referrer"
-            className="w-full h-full object-cover object-center opacity-45"
+            className="w-full h-full object-cover object-center opacity-50"
           />
-          <div className="absolute inset-0 bg-gradient-to-r from-[var(--bg-primary)] via-[var(--bg-primary)]/85 to-[var(--bg-primary)]/35" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[var(--bg-primary)] via-[var(--bg-primary)]/85 to-[var(--bg-primary)]/30" />
           <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-primary)] via-transparent to-transparent" />
         </div>
 
@@ -101,7 +103,7 @@ export const HomePage: React.FC<HomePageProps> = ({
           <div className="lg:col-span-7 space-y-6">
             <div className="flex items-center gap-3 text-xs font-mono uppercase tracking-[0.22em] text-[var(--accent)]">
               <AudioEqualizer bars={4} />
-              <span>Biel/Bienne, Switzerland · Mouthwatering Records</span>
+              <span>Biel/Bienne, Switzerland · 3rd Album «Like A Girl» Out Spring 2027</span>
             </div>
 
             <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-semibold tracking-tight text-[var(--text-primary)] leading-[1.06]">
@@ -113,27 +115,45 @@ export const HomePage: React.FC<HomePageProps> = ({
             </p>
 
             <div className="flex flex-wrap items-center gap-3.5 pt-2">
-              <MagneticButton
-                onClick={() => latestRelease && onSelectRelease(latestRelease)}
-                className="px-6 py-3.5 rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] text-sm font-semibold inline-flex items-center gap-2 shadow-lg"
-              >
-                <Disc3 className="w-4 h-4" />
-                <span>Stream &ldquo;{latestRelease?.title || 'Somewhere'}&rdquo;</span>
-              </MagneticButton>
-
               <button
-                onClick={() => navigate('/tour')}
-                className="fx-tactile px-6 py-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)]/85 text-[var(--text-primary)] hover:border-[var(--accent)] text-sm font-semibold inline-flex items-center gap-2"
+                type="button"
+                onClick={() =>
+                  openOrderRequest({
+                    orderType: 'ticket_order',
+                    itemId: 'show-muehle-hunziken-plattentaufe-2027',
+                    itemTitle:
+                      'Mühle Hunziken Plattentaufe («Like A Girl» Album Release Show) — 30.04.2027',
+                    priceLabel: 'Official Ticket Allocation',
+                    city: 'Rubigen / Bern',
+                  })
+                }
+                className="fx-tactile px-6 py-3.5 rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] text-sm font-semibold inline-flex items-center gap-2 shadow-lg"
               >
-                <Calendar className="w-4 h-4 text-[var(--accent)]" />
-                <span>2027 Tour &amp; Adelboden Live</span>
+                <Calendar className="w-4 h-4" />
+                <span>Plattentaufe Tickets · 30.04.2027</span>
               </button>
 
               <button
-                onClick={() => navigate('/fan-club')}
+                type="button"
+                onClick={() =>
+                  openOrderRequest({
+                    orderType: 'vinyl_preorder',
+                    itemId: 'merch-like-a-girl-vinyl',
+                    itemTitle: '«Like A Girl» — Limited Colored Vinyl / CD (Pre-Order)',
+                    priceLabel: 'Spring 2027 Edition',
+                  })
+                }
+                className="fx-tactile px-5 py-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)]/85 text-[var(--text-primary)] hover:border-[var(--accent)] text-sm font-semibold inline-flex items-center gap-2"
+              >
+                <Disc3 className="w-4 h-4 text-[var(--accent)]" />
+                <span>Pre-Order Vinyl / CD</span>
+              </button>
+
+              <button
+                onClick={() => latestRelease && onSelectRelease(latestRelease)}
                 className="text-sm font-semibold text-[var(--text-secondary)] hover:text-[var(--accent)] px-2 py-2 inline-flex items-center gap-1.5 transition-colors"
               >
-                <span>Join Diary Club</span>
+                <span>Stream &ldquo;{latestRelease?.title || 'Somewhere'}&rdquo;</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
@@ -145,44 +165,44 @@ export const HomePage: React.FC<HomePageProps> = ({
                   <AnimatedCounter target={200} suffix="+" />
                 </p>
                 <p className="text-[11px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
-                  CH &amp; DE Concerts
+                  European Concerts
                 </p>
               </div>
               <div>
                 <p className="font-display text-2xl sm:text-3xl font-semibold text-[var(--text-primary)]">
-                  <AnimatedCounter target={releases.length} />
+                  30.04
                 </p>
                 <p className="text-[11px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
-                  Official Releases
+                  Mühle Hunziken 2027
                 </p>
               </div>
               <div>
                 <p className="font-display text-2xl sm:text-3xl font-semibold text-[var(--text-primary)]">
-                  2023
+                  SRF 3
                 </p>
                 <p className="text-[11px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
-                  Swiss Music Nom.
+                  Best Talent &amp; SMA Nom.
                 </p>
               </div>
             </div>
           </div>
 
-          {/* Right 5 Columns: Tactile Teary-Eyed Marbled Vinyl Feature Card */}
+          {/* Right 5 Columns: Upcoming Album & Plattentaufe / Vinyl Feature Card */}
           <div className="lg:col-span-5">
             <TiltCard maxTilt={6}>
               <div
-                onClick={() => tearyEyedAlbum && onSelectRelease(tearyEyedAlbum)}
+                onClick={() => likeAGirlAlbum && onSelectRelease(likeAGirlAlbum)}
                 className="cursor-pointer group rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-secondary)]/90 backdrop-blur-md p-5 shadow-2xl space-y-4"
               >
                 <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-widest text-[var(--text-muted)]">
-                  <span>Featured Vinyl Era</span>
-                  <span className="text-[var(--accent)] font-semibold">Mouthwatering Records</span>
+                  <span>Spring 2027 Release</span>
+                  <span className="text-[var(--accent)] font-semibold">Limited Colored Vinyl / CD</span>
                 </div>
 
                 <div className="relative aspect-square w-full rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
                   <img
                     src={ARTIST_MEDIA.tearyEyedVinyl}
-                    alt="Teary-Eyed marbled burnt-orange and crimson 12-inch vinyl edition"
+                    alt="DANA limited marbled vinyl and songwriting notebook session"
                     referrerPolicy="no-referrer"
                     className="fx-photo-grade w-full h-full object-cover"
                   />
@@ -191,14 +211,14 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <div className="flex items-end justify-between gap-4">
                   <div>
                     <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
-                      Teary-Eyed
+                      &laquo;Like A Girl&raquo;
                     </h2>
                     <p className="text-xs text-[var(--text-secondary)]">
-                      11-track LP · Marbled Orange/Red 180g Vinyl
+                      3rd Album · Mühle Hunziken Release Show 30.04.2027
                     </p>
                   </div>
                   <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent)] shrink-0">
-                    <span>Tracklist</span>
+                    <span>Details</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </span>
                 </div>
@@ -206,6 +226,24 @@ export const HomePage: React.FC<HomePageProps> = ({
             </TiltCard>
           </div>
         </div>
+
+        <p className="relative z-10 px-6 pb-4 sm:px-10 text-[10px] font-mono text-[var(--text-muted)]">
+          Photo: &copy; Andrin Fretz
+        </p>
+      </section>
+
+      {/* PRESS ACCLAIM PULL-QUOTE (DER BUND) */}
+      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)] px-6 py-8 sm:px-10">
+        <blockquote className="max-w-4xl mx-auto text-center space-y-3">
+          <p className="font-display text-xl sm:text-2xl italic text-[var(--text-primary)] leading-relaxed">
+            &ldquo;And then there is Dana&rsquo;s voice, seeping into your soul like honey. A voice
+            with charisma that unfolds a force and seems capable of anything: to scratch, to
+            flatter, to wound &ndash; and to heal.&rdquo;
+          </p>
+          <footer className="text-xs font-mono uppercase tracking-[0.22em] text-[var(--accent)]">
+            &laquo;Der Bund&raquo; · Official Press Review
+          </footer>
+        </blockquote>
       </section>
 
       {/* KINETIC MILESTONE MARQUEE */}
@@ -217,7 +255,7 @@ export const HomePage: React.FC<HomePageProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div className="space-y-1.5">
               <p className="text-xs font-mono uppercase tracking-[0.2em] text-[var(--accent)]">
-                Complete Catalog · 2016–2026
+                Complete Catalog · 2016–2027
               </p>
               <h2 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--text-primary)]">
                 Albums, EPs &amp; New Singles
@@ -324,9 +362,9 @@ export const HomePage: React.FC<HomePageProps> = ({
                 A warm hug, a shoulder to lean on, and first-listen bedroom demos.
               </h2>
               <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
-                From late-night acoustic voice notes on <span className="font-mono text-[var(--text-primary)]">@danamusic.ch</span> to
-                48-hour early access for intimate Swiss &amp; German club nights, the Diary Club brings
-                DANA&rsquo;s closest listeners directly into the studio and onto the guest list.
+                From late-night acoustic bedroom demo voice notes to 48-hour early access for
+                intimate Swiss &amp; German club nights, the Diary Club brings DANA&rsquo;s closest
+                listeners directly into the studio and onto the guest list.
               </p>
 
               <ul className="space-y-2.5 text-sm text-[var(--text-secondary)]">
@@ -397,7 +435,7 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {OFFICIAL_PHOTO_GALLERY.slice(1, 4).map((photo) => (
+            {OFFICIAL_PHOTO_GALLERY.slice(0, 3).map((photo) => (
               <figure
                 key={photo.id}
                 onClick={() => navigate('/media')}

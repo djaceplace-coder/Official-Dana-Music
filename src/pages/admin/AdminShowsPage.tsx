@@ -264,23 +264,23 @@ export const AdminShowsPage: React.FC = () => {
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-gray-400">Official Ticket URL (Outbound)</label>
+                    <label className="text-gray-400">Official Box Office Route / URL</label>
                     <input
-                      type="url"
+                      type="text"
                       value={editingShow.officialTicketUrl || ''}
                       onChange={(e) => setEditingShow({ ...editingShow, officialTicketUrl: e.target.value })}
-                      placeholder="https://www.adelbodenlive.ch"
+                      placeholder="/tour"
                       className="w-full px-3 py-2 rounded bg-[#1F222E] border border-[#2A2E3D] text-white focus:outline-none focus:border-amber-500"
                     />
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-gray-400">Ticketing Vendor Name</label>
+                    <label className="text-gray-400">Ticketing Desk Label</label>
                     <input
                       type="text"
                       value={editingShow.ticketVendorName || ''}
                       onChange={(e) => setEditingShow({ ...editingShow, ticketVendorName: e.target.value })}
-                      placeholder="e.g. Ticketcorner / Official Box Office"
+                      placeholder="e.g. officialdanamusic.online Direct Box Office"
                       className="w-full px-3 py-2 rounded bg-[#1F222E] border border-[#2A2E3D] text-white focus:outline-none focus:border-amber-500"
                     />
                   </div>

@@ -12,11 +12,11 @@ export const PressKitPage: React.FC<PressKitPageProps> = ({ onBack, navigate }) 
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const shortBio =
-    'Born in 1997 in bilingual Biel/Bienne, Swiss pop-soul singer-songwriter DANA (Dana Burkhard) blends warm vintage soul harmonies with unfiltered "diary-entry pop". Signed to Mouthwatering Records, the SRF 3 Best Talent winner and 2023 Swiss Music Award nominee has played 200+ concerts across Switzerland and Germany—including Montreux Jazz Festival, Paléo, Gurtenfestival, and opening for Jessie J.';
+    'DANA writes songs like diary entries – unfiltered, unflinchingly honest, and for exactly that reason so deeply moving. Performing over 200 concerts across Europe, named SRF 3 Best Talent, nominated for a Swiss Music Award, and having opened for Jessie J, the Biel/Bienne singer-songwriter releases her 3rd studio album «Like A Girl» in Spring 2027 (Plattentaufe: 30.04.2027 at Mühle Hunziken).';
 
-  const mediumBio = `Biel/Bienne native Dana Burkhard (DANA) grew up on Bill Withers, Marvin Gaye, and Joss Stone before studying Pop Singing at the Zurich University of the Arts (ZHdK) and spending time at London’s Center of Contemporary Music. After early EPs Dana (2016) and True (2019), she co-wrote "Ich gibe nöd uf" for Swiss box-office hit Platzspitzbaby (2020) and coached lead actress Luna Mwezi on set.
+  const mediumBio = `Born in 1997 in bilingual Biel/Bienne, Dana Burkhard (DANA) grew up on Bill Withers, Marvin Gaye, and Joss Stone before studying Pop Singing at the Zurich University of the Arts (ZHdK) and spending time at London’s Center of Contemporary Music. Her sound is rooted in pop but reaches further: indie influences, near-gospel choirs, guitar and keys with the unmistakable feel of the 70s and 80s—reminiscent of Holly Humberstone, Griff, or Lola Young.
 
-Signing to Bern’s Mouthwatering Records, her 2022 debut album Future Daughters earned SRF 3 Best Talent honors and a 2023 Swiss Music Award nomination. Sophomore LP Teary-Eyed (2024) and her 2025–2026 single run ("Grow Back Closer", "Low Tide", "Grown Ass Woman", "Blindsided", "Darling You're The Worst", "Somewhere") propelled her viral TikTok community (@danamusic.ch) while cementing her reputation as a sought-after European co-writer for Remo Forrer, Luca Hänni, Teya, Anna Rossinelli, Linda Elys, and Joya Marleen.`;
+Following early EPs Dana (2016) and True (2019), she co-wrote "Ich gibe nöd uf" for Swiss film hit Platzspitzbaby (2020) and released Future Daughters (2022) and Teary-Eyed (2024) on Mouthwatering Records. Alongside co-writing for Remo Forrer, Luca Hänni, Teya, Anna Rossinelli, Linda Elys, and Joya Marleen, DANA has never sounded more like herself—leading into her third album «Like A Girl» (Spring 2027) and Album Release Show at Mühle Hunziken on April 30, 2027.`;
 
   const copyText = (id: string, text: string) => {
     navigator.clipboard.writeText(text).then(() => {
@@ -28,18 +28,18 @@ Signing to Bern’s Mouthwatering Records, her 2022 debut album Future Daughters
   const factSheet = [
     { label: 'Artist Name', value: 'DANA (Dana Burkhard)' },
     { label: 'Hometown', value: 'Biel/Bienne, Canton of Bern, Switzerland (bilingual DE/FR)' },
-    { label: 'Label', value: 'Mouthwatering Records (Bern) · Early EPs via Sophie Records' },
-    { label: 'Awards & Honors', value: 'SRF 3 Best Talent (Sept 2022) · Swiss Music Award Nominee (2023) · Kleiner Prix Walo Finalist (2014)' },
-    { label: 'Education', value: 'Pop Singing, Zurich University of the Arts (ZHdK) · Center of Contemporary Music, London' },
-    { label: 'Live Pedigree', value: '200+ concerts (CH/DE), Montreux Jazz Festival (2023, 2025), Paléo, Gurten, Seaside, Jessie J Support, Adelboden Live (March 2027)' },
-    { label: 'Official Domain', value: 'officialdanamusic.online · TikTok @danamusic.ch' },
+    { label: 'Upcoming Album', value: '«Like A Girl» (3rd Studio Album, Out Spring 2027 · Limited Colored Vinyl / CD)' },
+    { label: 'Release Show', value: '30.04.2027 — Mühle Hunziken, Rubigen (Plattentaufe)' },
+    { label: 'Live Band Lineup', value: 'Dana Burkhard (vocals), Meret Siebenhaar (keys/bv), Berenice Courvoisier (guitar/bv), Joël Burkhard (bass), Mattia Ferrari (drums)' },
+    { label: 'Awards & Honors', value: 'SRF 3 Best Talent · Swiss Music Award Nominee (2023) · Kleiner Prix Walo Finalist (2014)' },
+    { label: 'Press & Booking', value: 'Direct Management & Booking Desk via officialdanamusic.online/contact' },
   ];
 
   return (
     <div className="space-y-12 pb-16 max-w-5xl mx-auto">
       <SEOHead
         title="Official Press Kit (EPK) — DANA"
-        description="Verified biographies, fact sheet, cleared 35mm press photography, and booking/media contact for Swiss singer-songwriter DANA."
+        description="Verified biographies, Der Bund quote, 5-piece live band lineup, cleared press photography, and official press contact routing on officialdanamusic.online."
         canonicalPath="/media/press-kit"
       />
 
@@ -61,10 +61,22 @@ Signing to Bern’s Mouthwatering Records, her 2022 debut album Future Daughters
           DANA Official Press Kit
         </h1>
         <p className="text-sm text-[var(--text-secondary)] max-w-2xl">
-          Approved copy, factual career highlights, and high-resolution 35mm press photos cleared
-          for festivals, radio, print, and editorial coverage.
+          Approved copy, factual career highlights, live band credits, and high-resolution press
+          photos cleared for festivals, radio, print, and editorial coverage.
         </p>
       </section>
+
+      {/* Press Review Pull-Quote */}
+      <blockquote className="p-6 sm:p-8 rounded-2xl border-l-4 border-[var(--accent)] bg-[var(--bg-secondary)] space-y-2">
+        <p className="font-display text-xl italic text-[var(--text-primary)] leading-relaxed">
+          &ldquo;And then there is Dana&rsquo;s voice, seeping into your soul like honey. A voice
+          with charisma that unfolds a force and seems capable of anything: to scratch, to
+          flatter, to wound &ndash; and to heal.&rdquo;
+        </p>
+        <footer className="text-xs font-mono uppercase tracking-widest text-[var(--accent)]">
+          &laquo;Der Bund&raquo;
+        </footer>
+      </blockquote>
 
       {/* Fact Sheet */}
       <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)] divide-y divide-[var(--border-subtle)]">
@@ -155,8 +167,8 @@ Signing to Bern’s Mouthwatering Records, her 2022 debut album Future Daughters
             Interview, Radio &amp; Festival Booking Inquiries
           </h3>
           <p className="text-xs text-[var(--text-secondary)]">
-            Route press requests, Swiss/European booking offers, or sync licensing directly to DANA
-            Official Management.
+            Submit interview, radio, or Swiss &amp; European booking requests directly through the
+            officialdanamusic.online Contact Desk.
           </p>
         </div>
         <button
@@ -164,7 +176,7 @@ Signing to Bern’s Mouthwatering Records, her 2022 debut album Future Daughters
           className="fx-tactile px-5 py-2.5 rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] text-xs font-semibold inline-flex items-center gap-2 shrink-0"
         >
           <Mail className="w-4 h-4" />
-          <span>Contact Management Desk</span>
+          <span>Open Contact Desk</span>
         </button>
       </section>
     </div>

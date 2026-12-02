@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import {
   User,
   onAuthStateChanged,
@@ -16,11 +16,16 @@ import { Member, UserRole } from '../types/database';
 
 export type ThemeAtmosphere = 'adaptive' | 'vinyl' | 'biel' | 'montreux';
 
+const FAN_LOCAL_TOKEN_KEY = 'dana_member_token';
+const FAN_SESSION_TOKEN_KEY = 'dana_member_session_token';
+
 interface AuthContextType {
   currentUser: { uid: string; email: string | null; displayName?: string | null } | null;
   memberProfile: Member | null;
   role: UserRole;
   isAdmin: boolean;
+  adminToken: string | null;
+  fanToken: string | null;
   adminPasscodeUpdatedAt: string | null;
   isLoading: boolean;
   is18PlusConfirmed: boolean;
@@ -60,13 +65,47 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const VALID_ATMOSPHERES = new Set<ThemeAtmosphere>(['adaptive', 'vinyl', 'biel', 'montreux']);
 
+async function apiFetchWithRetry(
+  url: string,
+  init: RequestInit = {},
+  retries = 2
+): Promise<Response> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    try {
+      const res = await fetch(url, {
+        credentials: 'same-origin',
+        ...init,
+      });
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < retries) {
+        await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+        continue;
+      }
+      return res;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+        continue;
+      }
+    }
+  }
+  const errMsg = lastErr instanceof Error ? lastErr.message : '';
+  if (errMsg.toLowerCase().includes('fetch') || errMsg.toLowerCase().includes('network')) {
+    throw new Error(
+      'Unable to reach the DANA Management server right now. Please wait a second and try again.'
+    );
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('Connection to server failed.');
+}
+
 function formatFirebaseAuthError(err: unknown): string {
   const code = (err as { code?: string })?.code || '';
   switch (code) {
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
-      return 'Invalid email address or password. Please check your credentials and try again.';
+      return 'Incorrect email address or password. Please check your credentials and try again.';
     case 'auth/email-already-in-use':
       return 'An account with this email already exists. Please sign in instead.';
     case 'auth/weak-password':
@@ -75,15 +114,54 @@ function formatFirebaseAuthError(err: unknown): string {
       return 'Please enter a valid email address.';
     case 'auth/too-many-requests':
       return 'Too many login attempts. Please wait a few minutes and try again.';
-    case 'auth/operation-not-allowed':
-      return 'Email & Password sign-in is not yet enabled in your Firebase project. Enable Authentication -> Sign-in method -> Email/Password in the Firebase Console.';
     default:
       return err instanceof Error ? err.message : 'Authentication failed. Please try again.';
   }
 }
 
+function storeFanToken(token: string | null, rememberMe: boolean) {
+  localStorage.removeItem(FAN_LOCAL_TOKEN_KEY);
+  sessionStorage.removeItem(FAN_SESSION_TOKEN_KEY);
+  if (!token) return;
+  if (rememberMe) {
+    localStorage.setItem(FAN_LOCAL_TOKEN_KEY, token);
+  } else {
+    sessionStorage.setItem(FAN_SESSION_TOKEN_KEY, token);
+  }
+}
+
+function loadStoredFanToken(): string | null {
+  return (
+    localStorage.getItem(FAN_LOCAL_TOKEN_KEY) ||
+    sessionStorage.getItem(FAN_SESSION_TOKEN_KEY) ||
+    null
+  );
+}
+
+function syncMemberToServerBestEffort(member: {
+  uid: string;
+  email: string;
+  displayName?: string;
+  cityId?: string;
+  segments?: string[];
+  confirmed18Plus?: boolean;
+}) {
+  if (!member.uid || !member.email) return;
+  fetch('/api/auth/sync-member', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(member),
+  }).catch(() => {});
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [serverUser, setServerUser] = useState<{
+    uid: string;
+    email: string | null;
+    displayName?: string | null;
+  } | null>(null);
+  const [fanToken, setFanToken] = useState<string | null>(null);
   const [memberProfile, setMemberProfile] = useState<Member | null>(null);
   const [role, setRole] = useState<UserRole>('member');
   const [isLoading, setIsLoading] = useState(true);
@@ -95,9 +173,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [cookieConsent, setCookieConsentState] = useState<'all' | 'essential' | null>(null);
   const [rememberedEmail, setRememberedEmail] = useState<string>('');
 
-  // Server-verified Admin session token held strictly in memory (never localStorage/sessionStorage)
+  // Server-verified Admin session token held strictly in memory
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [adminPasscodeUpdatedAt, setAdminPasscodeUpdatedAt] = useState<string | null>(null);
+
+  const signingUpRef = useRef(false);
 
   useEffect(() => {
     const savedTheme = (localStorage.getItem('dana_theme') as 'dark' | 'light') || 'dark';
@@ -138,6 +218,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const savedEmail = localStorage.getItem('dana_remembered_email') || '';
     if (savedEmail) {
       setRememberedEmail(savedEmail);
+    }
+
+    // Restore server-backed Diary Club session if present
+    const existingFanToken = loadStoredFanToken();
+    if (existingFanToken) {
+      apiFetchWithRetry('/api/auth/session', {
+        headers: { Authorization: `Bearer ${existingFanToken}` },
+      })
+        .then(async (res) => {
+          if (!res.ok) throw new Error('expired');
+          const data = (await res.json()) as { authenticated?: boolean; member?: Member };
+          if (data.authenticated && data.member) {
+            setFanToken(existingFanToken);
+            setServerUser({
+              uid: data.member.uid,
+              email: data.member.email || null,
+              displayName: data.member.displayName,
+            });
+            setMemberProfile(data.member);
+            if (data.member.confirmed18Plus) setIs18PlusConfirmed(true);
+            if (data.member.cityId) setSelectedCityIdState(data.member.cityId);
+          } else {
+            storeFanToken(null, false);
+          }
+        })
+        .catch(() => {
+          storeFanToken(null, false);
+        });
     }
   }, []);
 
@@ -200,14 +308,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } catch (e) {
         console.warn('Age flag persistence note:', e);
       }
+    } else if (fanToken) {
+      apiFetchWithRetry('/api/auth/profile', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${fanToken}`,
+        },
+        body: JSON.stringify({ confirmed18Plus: true }),
+      }).catch(() => {});
     }
   };
 
-  // Listen to Firebase Auth Email/Password sessions
+  // Listen to Firebase Auth sessions when Firebase Auth is used
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
-      if (user) {
+      if (user && !signingUpRef.current) {
+        const cleanEmail = (user.email || '').toLowerCase();
         try {
           const docRef = doc(db, 'members', user.uid);
           const snap = await getDoc(docRef);
@@ -216,7 +334,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             const confirmed = localStorage.getItem('dana_confirmed_18_plus') === 'true';
             const newProfile: Member = {
               uid: user.uid,
-              email: (user.email || '').toLowerCase(),
+              email: cleanEmail,
               displayName: user.displayName || user.email?.split('@')[0] || 'Diary Club Member',
               role: 'member',
               segments: ['diary_club'],
@@ -235,9 +353,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               createdAt: new Date().toISOString(),
             };
             await setDoc(docRef, newProfile);
+            syncMemberToServerBestEffort({
+              uid: user.uid,
+              email: cleanEmail,
+              displayName: newProfile.displayName,
+              segments: newProfile.segments,
+              confirmed18Plus: confirmed,
+            });
           } else {
+            const data = snap.data() as Member;
             await updateDoc(docRef, {
               lastLoginAt: new Date().toISOString(),
+            });
+            syncMemberToServerBestEffort({
+              uid: user.uid,
+              email: cleanEmail || data.email || '',
+              displayName: data.displayName || user.displayName || undefined,
+              cityId: data.cityId,
+              segments: data.segments,
+              confirmed18Plus: data.confirmed18Plus,
             });
           }
         } catch (err) {
@@ -250,10 +384,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => unsubscribe();
   }, []);
 
-  // Real-time listener on the signed-in member's own profile
+  // Real-time listener on the signed-in Firebase member's profile
   useEffect(() => {
     if (!firebaseUser?.uid) {
-      setMemberProfile(null);
+      if (!serverUser) {
+        setMemberProfile(null);
+      }
       setRole(adminToken ? 'super_admin' : 'member');
       return;
     }
@@ -282,7 +418,97 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
 
     return () => unsubMember();
-  }, [firebaseUser?.uid, adminToken, selectedCityId]);
+  }, [firebaseUser?.uid, serverUser, adminToken, selectedCityId]);
+
+  const signInWithServer = async (cleanEmail: string, pass: string, rememberMe: boolean) => {
+    const res = await apiFetchWithRetry('/api/auth/signin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: cleanEmail, password: pass, rememberMe }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      authenticated?: boolean;
+      token?: string;
+      member?: Member;
+      error?: string;
+    };
+    if (!res.ok || !data.authenticated || !data.token || !data.member) {
+      throw new Error(
+        data.error ||
+          'Incorrect email address or password. Please check your credentials and try again.'
+      );
+    }
+
+    storeFanToken(data.token, rememberMe);
+    setFanToken(data.token);
+    setServerUser({
+      uid: data.member.uid,
+      email: data.member.email || cleanEmail,
+      displayName: data.member.displayName,
+    });
+    setMemberProfile(data.member);
+    if (data.member.cityId) {
+      setSelectedCityId(data.member.cityId);
+    }
+    if (rememberMe) {
+      localStorage.setItem('dana_remembered_email', cleanEmail);
+      setRememberedEmail(cleanEmail);
+    } else {
+      localStorage.removeItem('dana_remembered_email');
+      setRememberedEmail('');
+    }
+  };
+
+  const signUpWithServer = async (
+    cleanEmail: string,
+    pass: string,
+    cleanName: string,
+    cityId: string | undefined,
+    segments: string[],
+    rememberMe: boolean
+  ) => {
+    const res = await apiFetchWithRetry('/api/auth/signup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: cleanEmail,
+        password: pass,
+        displayName: cleanName || cleanEmail.split('@')[0] || 'Diary Club Member',
+        cityId,
+        segments,
+        rememberMe,
+        confirmed18Plus: is18PlusConfirmed,
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      authenticated?: boolean;
+      token?: string;
+      member?: Member;
+      error?: string;
+    };
+    if (!res.ok || !data.authenticated || !data.token || !data.member) {
+      throw new Error(data.error || 'Could not create your account. Please try again.');
+    }
+
+    storeFanToken(data.token, rememberMe);
+    setFanToken(data.token);
+    setServerUser({
+      uid: data.member.uid,
+      email: data.member.email || cleanEmail,
+      displayName: data.member.displayName,
+    });
+    setMemberProfile(data.member);
+    if (cityId) {
+      setSelectedCityId(cityId);
+    }
+    if (rememberMe) {
+      localStorage.setItem('dana_remembered_email', cleanEmail);
+      setRememberedEmail(cleanEmail);
+    } else {
+      localStorage.removeItem('dana_remembered_email');
+      setRememberedEmail('');
+    }
+  };
 
   const signIn = async (email: string, pass: string, rememberMe = true) => {
     const cleanEmail = email.trim().toLowerCase();
@@ -300,6 +526,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setRememberedEmail('');
       }
     } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (
+        code === 'auth/operation-not-allowed' ||
+        code === 'auth/invalid-credential' ||
+        code === 'auth/user-not-found' ||
+        code === 'auth/wrong-password' ||
+        code === 'auth/network-request-failed'
+      ) {
+        await signInWithServer(cleanEmail, pass, rememberMe);
+        return;
+      }
       throw new Error(formatFirebaseAuthError(err));
     }
   };
@@ -314,6 +551,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   ) => {
     const cleanEmail = email.trim().toLowerCase();
     const cleanName = name.trim();
+    signingUpRef.current = true;
     try {
       await setPersistence(
         auth,
@@ -326,6 +564,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
       }
 
+      const now = new Date().toISOString();
       const newMember: Member = {
         uid,
         email: cleanEmail,
@@ -334,7 +573,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ...(cityId ? { cityId } : {}),
         segments: segments.length > 0 ? segments : ['diary_club'],
         confirmed18Plus: is18PlusConfirmed,
-        ...(is18PlusConfirmed ? { confirmed18PlusAt: new Date().toISOString() } : {}),
+        ...(is18PlusConfirmed ? { confirmed18PlusAt: now } : {}),
         language: 'en',
         notificationPrefs: {
           shows: true,
@@ -344,11 +583,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           messages: true,
         },
         status: 'active',
-        lastLoginAt: new Date().toISOString(),
-        createdAt: new Date().toISOString(),
+        lastLoginAt: now,
+        createdAt: now,
       };
 
-      await setDoc(doc(db, 'members', uid), newMember);
+      await setDoc(doc(db, 'members', uid), newMember, { merge: true }).catch(() => {});
+      syncMemberToServerBestEffort({
+        uid,
+        email: cleanEmail,
+        displayName: newMember.displayName,
+        cityId,
+        segments: newMember.segments,
+        confirmed18Plus: is18PlusConfirmed,
+      });
+
       setMemberProfile(newMember);
       if (cityId) {
         setSelectedCityId(cityId);
@@ -361,15 +609,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setRememberedEmail('');
       }
     } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/operation-not-allowed' || code === 'auth/network-request-failed') {
+        await signUpWithServer(cleanEmail, pass, cleanName, cityId, segments, rememberMe);
+        return;
+      }
       throw new Error(formatFirebaseAuthError(err));
+    } finally {
+      signingUpRef.current = false;
     }
   };
 
   const verifyAdminPasscode = async (passcode: string) => {
-    const res = await fetch('/api/admin/verify-passcode', {
+    const cleaned = passcode.replace(/\D/g, '');
+    const res = await apiFetchWithRetry('/api/admin/verify-passcode', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ passcode }),
+      body: JSON.stringify({ passcode: cleaned }),
     });
     const data = (await res.json().catch(() => ({}))) as {
       authenticated?: boolean;
@@ -393,7 +649,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!adminToken) {
       throw new Error('Admin session expired. Please unlock the console again.');
     }
-    const res = await fetch('/api/admin/change-passcode', {
+    const res = await apiFetchWithRetry('/api/admin/change-passcode', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -416,7 +672,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const lockAdminConsole = async () => {
     if (adminToken) {
-      await fetch('/api/admin/logout', {
+      await apiFetchWithRetry('/api/admin/logout', {
         method: 'POST',
         headers: { Authorization: `Bearer ${adminToken}` },
       }).catch(() => {});
@@ -427,17 +683,55 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signOut = async () => {
     await lockAdminConsole();
-    await fbSignOut(auth);
+    if (fanToken) {
+      await apiFetchWithRetry('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${fanToken}` },
+      }).catch(() => {});
+    }
+    storeFanToken(null, false);
+    setFanToken(null);
+    setServerUser(null);
+    await fbSignOut(auth).catch(() => {});
     setMemberProfile(null);
     setRole('member');
   };
 
   const updateMemberProfile = async (updates: Partial<Member>) => {
-    if (!firebaseUser?.uid) return;
     const { role: _r, status: _s, uid: _u, ...safeUpdates } = updates;
-    const ref = doc(db, 'members', firebaseUser.uid);
-    await updateDoc(ref, safeUpdates);
-    setMemberProfile((prev) => (prev ? { ...prev, ...safeUpdates } : null));
+    if (firebaseUser?.uid) {
+      const ref = doc(db, 'members', firebaseUser.uid);
+      await updateDoc(ref, safeUpdates);
+      syncMemberToServerBestEffort({
+        uid: firebaseUser.uid,
+        email: firebaseUser.email || memberProfile?.email || '',
+        displayName: safeUpdates.displayName || memberProfile?.displayName,
+        cityId: safeUpdates.cityId ?? memberProfile?.cityId,
+        segments: safeUpdates.segments ?? memberProfile?.segments,
+        confirmed18Plus: safeUpdates.confirmed18Plus ?? memberProfile?.confirmed18Plus,
+      });
+      setMemberProfile((prev) => (prev ? { ...prev, ...safeUpdates } : null));
+      return;
+    }
+
+    if (fanToken) {
+      const res = await apiFetchWithRetry('/api/auth/profile', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${fanToken}`,
+        },
+        body: JSON.stringify(safeUpdates),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { member?: Member };
+        if (data.member) {
+          setMemberProfile(data.member);
+          return;
+        }
+      }
+      setMemberProfile((prev) => (prev ? { ...prev, ...safeUpdates } : null));
+    }
   };
 
   const currentUser = firebaseUser
@@ -445,6 +739,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         uid: firebaseUser.uid,
         email: firebaseUser.email,
         displayName: memberProfile?.displayName || firebaseUser.displayName,
+      }
+    : serverUser
+    ? {
+        uid: serverUser.uid,
+        email: memberProfile?.email || serverUser.email,
+        displayName: memberProfile?.displayName || serverUser.displayName,
       }
     : null;
 
@@ -457,6 +757,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         memberProfile,
         role,
         isAdmin,
+        adminToken,
+        fanToken,
         adminPasscodeUpdatedAt,
         isLoading,
         is18PlusConfirmed,

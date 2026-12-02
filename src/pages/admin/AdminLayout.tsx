@@ -12,6 +12,7 @@ import {
   Shield,
   ShoppingBag,
   Tag,
+  Ticket,
   Users,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -31,13 +32,17 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   children,
 }) => {
   const { lockAdminConsole } = useAuth();
-  const { copyItems, inquiries, shows, releases, offers, members, merchItems } = useDatabase();
+  const { copyItems, inquiries, orders, shows, releases, offers, members, merchItems } = useDatabase();
 
   const pendingCopy = copyItems.filter((c) => c.status === 'pending').length;
   const newInquiries = inquiries.filter((i) => i.status === 'new').length;
+  const pendingOrders = orders.filter(
+    (o) => o.status === 'pending_review' || o.status === 'awaiting_payment'
+  ).length;
 
   const adminNav = [
     { label: 'Command Overview', subroute: 'overview', icon: Shield },
+    { label: 'Orders & Tickets', subroute: 'orders', icon: Ticket, badge: pendingOrders || undefined },
     { label: 'Members & Accounts', subroute: 'members', icon: Users, badge: members.length },
     { label: 'Tours, Shows & Venues', subroute: 'tours', icon: Calendar, badge: shows.length },
     { label: 'Releases & Tracks', subroute: 'releases', icon: Disc3, badge: releases.length },

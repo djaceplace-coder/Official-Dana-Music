@@ -222,7 +222,7 @@
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128 },
-        "type": { "type": "string", "enum": ["show", "presale", "music", "offer", "message_reply", "news"] },
+        "type": { "type": "string", "enum": ["show_on_sale", "low_tickets", "sold_out", "show_cancelled", "new_release", "news", "offer", "message_reply", "presale", "show", "music"] },
         "title": { "type": "string", "maxLength": 200 },
         "body": { "type": "string", "maxLength": 1000 },
         "link": { "type": "string", "maxLength": 300 },
@@ -231,6 +231,33 @@
         "createdAt": { "type": "string", "maxLength": 50 }
       },
       "required": ["uid", "type", "title", "body", "createdAt"]
+    },
+    "OrderRequest": {
+      "title": "OrderRequest",
+      "description": "Direct merch, vinyl, ticket, VIP experience, or offer reservation routed to officialdanamusic.online Management",
+      "type": "object",
+      "properties": {
+        "referenceCode": { "type": "string", "maxLength": 40 },
+        "orderType": { "type": "string", "enum": ["merch_order", "vinyl_preorder", "ticket_order", "vip_experience", "offer_claim", "custom_request"] },
+        "itemId": { "type": "string", "maxLength": 128 },
+        "itemTitle": { "type": "string", "maxLength": 250 },
+        "quantity": { "type": "number" },
+        "priceLabel": { "type": "string", "maxLength": 100 },
+        "city": { "type": "string", "maxLength": 100 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "customerEmail": { "type": "string", "maxLength": 150 },
+        "customerPhone": { "type": "string", "maxLength": 50 },
+        "shippingAddress": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "memberUid": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending_review", "awaiting_payment", "confirmed", "fulfilled", "cancelled"] },
+        "adminNotes": { "type": "string", "maxLength": 2000 },
+        "fulfillmentCode": { "type": "string", "maxLength": 120 },
+        "conversationId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 50 },
+        "updatedAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["referenceCode", "orderType", "itemTitle", "quantity", "customerName", "customerEmail", "status", "createdAt"]
     },
     "Inquiry": {
       "title": "Inquiry",
@@ -388,6 +415,10 @@
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/Notification" },
       "description": "In-app member notifications"
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/OrderRequest" },
+      "description": "Merch, vinyl, ticket, VIP experience, and offer reservations routed to officialdanamusic.online Management"
     },
     "/inquiries/{inquiryId}": {
       "schema": { "$ref": "#/entities/Inquiry" },

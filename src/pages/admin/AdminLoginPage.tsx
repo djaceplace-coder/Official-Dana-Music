@@ -15,94 +15,44 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
   onReturnToSite,
 }) => {
   const { verifyAdminPasscode } = useAuth();
-  const [digits, setDigits] = useState<string[]>(Array(PASSCODE_LENGTH).fill(''));
+  const [passcode, setPasscode] = useState('');
   const [showPasscode, setShowPasscode] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
-  const passcodeValue = digits.join('');
-
-  const handleDigitChange = (index: number, raw: string) => {
+  const handlePasscodeChange = (raw: string) => {
     setError('');
-    const numeric = raw.replace(/\D/g, '');
-    if (!numeric) {
-      const next = [...digits];
-      next[index] = '';
-      setDigits(next);
-      return;
-    }
-
-    // Handle paste or multi-character input gracefully
-    if (numeric.length > 1) {
-      const next = [...digits];
-      for (let i = 0; i < numeric.length && index + i < PASSCODE_LENGTH; i++) {
-        next[index + i] = numeric[i];
-      }
-      setDigits(next);
-      const nextFocus = Math.min(index + numeric.length, PASSCODE_LENGTH - 1);
-      inputRefs.current[nextFocus]?.focus();
-      return;
-    }
-
-    const next = [...digits];
-    next[index] = numeric[0];
-    setDigits(next);
-    if (index < PASSCODE_LENGTH - 1) {
-      inputRefs.current[index + 1]?.focus();
-    }
-  };
-
-  const handleKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Backspace' && !digits[index] && index > 0) {
-      inputRefs.current[index - 1]?.focus();
-    } else if (e.key === 'ArrowLeft' && index > 0) {
-      inputRefs.current[index - 1]?.focus();
-    } else if (e.key === 'ArrowRight' && index < PASSCODE_LENGTH - 1) {
-      inputRefs.current[index + 1]?.focus();
-    }
-  };
-
-  const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
-    e.preventDefault();
-    const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, PASSCODE_LENGTH);
-    if (!pasted) return;
-    const next = Array(PASSCODE_LENGTH).fill('');
-    for (let i = 0; i < pasted.length; i++) {
-      next[i] = pasted[i];
-    }
-    setDigits(next);
-    setError('');
-    const focusIdx = Math.min(pasted.length, PASSCODE_LENGTH - 1);
-    inputRefs.current[focusIdx]?.focus();
+    const digitsOnly = raw.replace(/\D/g, '').slice(0, PASSCODE_LENGTH);
+    setPasscode(digitsOnly);
   };
 
   const handleClear = () => {
-    setDigits(Array(PASSCODE_LENGTH).fill(''));
+    setPasscode('');
     setError('');
-    inputRefs.current[0]?.focus();
+    inputRef.current?.focus();
   };
 
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
 
-    if (!/^\d{8}$/.test(passcodeValue)) {
+    if (!/^\d{8}$/.test(passcode)) {
       setError('Please enter all 8 numeric digits to unlock the console.');
+      inputRef.current?.focus();
       return;
     }
 
     setLoading(true);
     try {
-      await verifyAdminPasscode(passcodeValue);
-      setDigits(Array(PASSCODE_LENGTH).fill(''));
+      await verifyAdminPasscode(passcode);
+      setPasscode('');
       onSuccess();
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Incorrect 8-digit passcode. Access denied.'
       );
-      setDigits(Array(PASSCODE_LENGTH).fill(''));
-      inputRefs.current[0]?.focus();
+      inputRef.current?.focus();
     } finally {
       setLoading(false);
     }
@@ -156,18 +106,16 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
         <form onSubmit={handleUnlock} className="space-y-5">
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-stone-300">
+              <label
+                htmlFor="admin-passcode-input"
+                className="text-xs font-semibold text-stone-300"
+              >
                 8-Digit Admin Passcode
               </label>
               <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setShowPasscode((prev) => !prev)}
-                  className="inline-flex items-center gap-1 text-[11px] text-stone-400 hover:text-white transition-colors"
-                >
-                  {showPasscode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  <span>{showPasscode ? 'Hide' : 'Show'}</span>
-                </button>
+                <span className="font-mono text-[11px] text-stone-400">
+                  {passcode.length} / {PASSCODE_LENGTH}
+                </span>
                 <button
                   type="button"
                   onClick={handleClear}
@@ -178,33 +126,36 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-8 gap-1.5 sm:gap-2">
-              {digits.map((digit, idx) => (
-                <input
-                  key={idx}
-                  ref={(el) => {
-                    inputRefs.current[idx] = el;
-                  }}
-                  type={showPasscode ? 'text' : 'password'}
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  autoComplete="off"
-                  maxLength={8}
-                  aria-label={`Passcode digit ${idx + 1}`}
-                  value={digit}
-                  onChange={(e) => handleDigitChange(idx, e.target.value)}
-                  onKeyDown={(e) => handleKeyDown(idx, e)}
-                  onPaste={handlePaste}
-                  autoFocus={idx === 0}
-                  className="w-full h-12 text-center font-mono text-lg font-bold rounded-xl bg-[#1F1B18] border border-white/15 text-white focus:outline-none focus:border-[#e05a33] focus:ring-1 focus:ring-[#e05a33] transition-colors"
-                />
-              ))}
+            <div className="relative">
+              <input
+                ref={inputRef}
+                id="admin-passcode-input"
+                type={showPasscode ? 'text' : 'password'}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={PASSCODE_LENGTH}
+                aria-label="8-digit admin passcode"
+                placeholder="••••••••"
+                value={passcode}
+                onChange={(e) => handlePasscodeChange(e.target.value)}
+                autoFocus
+                className="w-full h-13 pl-4 pr-12 text-center font-mono text-xl font-bold tracking-[0.45em] rounded-xl bg-[#1F1B18] border border-white/15 text-white placeholder:text-stone-600 focus:outline-none focus:border-[#e05a33] focus:ring-1 focus:ring-[#e05a33] transition-colors"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPasscode((prev) => !prev)}
+                aria-label={showPasscode ? 'Hide passcode' : 'Show passcode'}
+                title={showPasscode ? 'Hide passcode' : 'Show passcode'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-stone-400 hover:text-white transition-colors"
+              >
+                {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
             </div>
           </div>
 
           <button
             type="submit"
-            disabled={loading || passcodeValue.length !== PASSCODE_LENGTH}
+            disabled={loading || passcode.length !== PASSCODE_LENGTH}
             className="w-full py-3.5 px-4 rounded-xl bg-[#e05a33] hover:bg-[#ee6f49] text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
           >
             <Lock className="w-4 h-4" />

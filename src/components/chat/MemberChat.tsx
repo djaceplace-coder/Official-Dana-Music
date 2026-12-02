@@ -5,6 +5,7 @@ import {
   Image as ImageIcon,
   MessageSquare,
   CheckCircle2,
+  Plus,
   X,
 } from 'lucide-react';
 import {
@@ -22,11 +23,29 @@ import { useDatabase } from '../../context/DatabaseContext';
 import { ChatMediaAttachment, Message } from '../../types/database';
 import { ChatDocumentCard } from './ChatDocumentCard';
 
+const mergeUniqueSorted = (existing: Message[], incoming: Message[]): Message[] => {
+  const map = new Map<string, Message>();
+  existing.forEach((m) => {
+    const key = m.id || `${m.senderRole}:${m.createdAt}:${m.body}`;
+    map.set(key, m);
+  });
+  incoming.forEach((m) => {
+    const key = m.id || `${m.senderRole}:${m.createdAt}:${m.body}`;
+    map.set(key, m);
+  });
+  return Array.from(map.values()).sort((a, b) =>
+    (a.createdAt || '').localeCompare(b.createdAt || '')
+  );
+};
+
 export const MemberChat: React.FC = () => {
-  const { currentUser, memberProfile } = useAuth();
+  const { currentUser, memberProfile, fanToken } = useAuth();
   const { conversations } = useDatabase();
 
   const [messages, setMessages] = useState<Message[]>([]);
+  const [localConv, setLocalConv] = useState<typeof conversations[number] | null>(null);
+  const [selectedConvId, setSelectedConvId] = useState<string | null>(null);
+  const [creatingNewTopic, setCreatingNewTopic] = useState(false);
   const [newMessage, setNewMessage] = useState('');
   const [subject, setSubject] = useState('');
   const [creatingConv, setCreatingConv] = useState(false);
@@ -36,13 +55,49 @@ export const MemberChat: React.FC = () => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const memberConvs = conversations.filter((c) => c.memberUid === currentUser?.uid);
-  const activeConv = memberConvs[0] || null;
+  const memberConvs = conversations.filter(
+    (c) =>
+      c.memberUid === currentUser?.uid ||
+      (currentUser?.email &&
+        c.memberEmail &&
+        c.memberEmail.toLowerCase() === currentUser.email.toLowerCase())
+  );
+  const activeConv =
+    creatingNewTopic
+      ? null
+      : (selectedConvId && memberConvs.find((c) => c.id === selectedConvId)) ||
+        memberConvs[0] ||
+        localConv ||
+        null;
 
   useEffect(() => {
     if (!activeConv) {
       setMessages([]);
       return;
+    }
+
+    setMessages([]);
+    let cancelled = false;
+
+    const loadServerMessages = async () => {
+      if (!fanToken) return;
+      try {
+        const res = await fetch(`/api/chats/${activeConv.id}/messages`, {
+          headers: { Authorization: `Bearer ${fanToken}` },
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { messages?: Message[] };
+          if (!cancelled && Array.isArray(data.messages)) {
+            setMessages((prev) => mergeUniqueSorted(prev, data.messages!));
+          }
+        }
+      } catch {
+        // Non-fatal
+      }
+    };
+
+    if (fanToken) {
+      loadServerMessages();
     }
 
     const q = query(
@@ -54,7 +109,9 @@ export const MemberChat: React.FC = () => {
       q,
       (snap) => {
         const items = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Message));
-        setMessages(items);
+        if (items.length > 0 || !fanToken) {
+          setMessages((prev) => mergeUniqueSorted(prev, items));
+        }
         setTimeout(() => {
           if (scrollRef.current) {
             scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
@@ -66,8 +123,14 @@ export const MemberChat: React.FC = () => {
       }
     );
 
-    return () => unsub();
-  }, [activeConv?.id]);
+    const poll = fanToken ? setInterval(loadServerMessages, 3500) : null;
+
+    return () => {
+      cancelled = true;
+      unsub();
+      if (poll) clearInterval(poll);
+    };
+  }, [activeConv?.id, fanToken]);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     setMediaError('');
@@ -102,6 +165,37 @@ export const MemberChat: React.FC = () => {
     setCreatingConv(true);
 
     try {
+      if (fanToken) {
+        const res = await fetch('/api/chats', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${fanToken}`,
+          },
+          body: JSON.stringify({
+            memberName: memberProfile?.displayName || currentUser.displayName || 'Diary Club Member',
+            memberEmail: currentUser.email || '',
+            subject: subject.trim() || 'Diary Club Support & Vinyl/Ticket Inquiry',
+            cityId: memberProfile?.cityId || null,
+            segmentSnapshot: memberProfile?.segments || ['diary_club'],
+            message: newMessage.trim(),
+            ...(pendingMedia ? { mediaAttachment: pendingMedia } : {}),
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { conversation?: typeof conversations[number] };
+          if (data.conversation) {
+            setLocalConv(data.conversation);
+            setSelectedConvId(data.conversation.id);
+            setCreatingNewTopic(false);
+            setNewMessage('');
+            setSubject('');
+            setPendingMedia(null);
+            return;
+          }
+        }
+      }
+
       const convData = {
         memberUid: currentUser.uid,
         memberName: memberProfile?.displayName || currentUser.displayName || 'Diary Club Member',
@@ -131,6 +225,8 @@ export const MemberChat: React.FC = () => {
 
       await addDoc(collection(db, 'conversations', convRef.id, 'messages'), firstMsg);
 
+      setSelectedConvId(convRef.id);
+      setCreatingNewTopic(false);
       setNewMessage('');
       setSubject('');
       setPendingMedia(null);
@@ -148,6 +244,31 @@ export const MemberChat: React.FC = () => {
     setSending(true);
     try {
       const bodyText = newMessage.trim() || (pendingMedia ? `Shared photo: ${pendingMedia.name}` : '');
+      if (fanToken) {
+        const res = await fetch(`/api/chats/${activeConv.id}/messages`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${fanToken}`,
+          },
+          body: JSON.stringify({
+            body: bodyText,
+            senderName:
+              memberProfile?.displayName || currentUser.displayName || 'Diary Club Member',
+            ...(pendingMedia ? { mediaAttachment: pendingMedia } : {}),
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { message?: Message };
+          if (data.message) {
+            setMessages((prev) => mergeUniqueSorted(prev, [data.message!]));
+          }
+          setNewMessage('');
+          setPendingMedia(null);
+          return;
+        }
+      }
+
       const payload: Record<string, unknown> = {
         senderUid: currentUser.uid,
         senderRole: 'member',
@@ -200,20 +321,63 @@ export const MemberChat: React.FC = () => {
             </p>
           </div>
         </div>
-        {activeConv && (
-          <span
-            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider shrink-0 ${
-              activeConv.status === 'open'
-                ? 'bg-emerald-500/15 text-emerald-400'
-                : activeConv.status === 'waiting'
-                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                : 'bg-[var(--bg-elevated)] text-[var(--text-muted)]'
-            }`}
-          >
-            {activeConv.status === 'waiting' ? 'Team Replied' : activeConv.status}
-          </span>
-        )}
+        <div className="flex items-center gap-2 shrink-0">
+          {!creatingNewTopic && activeConv && (
+            <button
+              type="button"
+              onClick={() => setCreatingNewTopic(true)}
+              className="px-2.5 py-1 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-subtle)] text-[10px] font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] inline-flex items-center gap-1"
+            >
+              <Plus className="w-3 h-3 text-[var(--accent)]" />
+              <span>New Topic</span>
+            </button>
+          )}
+          {creatingNewTopic && memberConvs.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setCreatingNewTopic(false)}
+              className="px-2.5 py-1 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-subtle)] text-[10px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              Back to Thread
+            </button>
+          )}
+          {activeConv && (
+            <span
+              className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider shrink-0 ${
+                activeConv.status === 'open'
+                  ? 'bg-emerald-500/15 text-emerald-400'
+                  : activeConv.status === 'waiting'
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'bg-[var(--bg-elevated)] text-[var(--text-muted)]'
+              }`}
+            >
+              {activeConv.status === 'waiting' ? 'Team Replied' : activeConv.status}
+            </span>
+          )}
+        </div>
       </div>
+
+      {memberConvs.length > 1 && !creatingNewTopic && (
+        <div className="px-4 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/30 flex items-center gap-2 overflow-x-auto">
+          <span className="text-[10px] font-mono uppercase text-[var(--text-muted)] shrink-0">
+            Threads:
+          </span>
+          {memberConvs.map((conv) => (
+            <button
+              key={conv.id}
+              type="button"
+              onClick={() => setSelectedConvId(conv.id)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap border transition-colors ${
+                activeConv?.id === conv.id
+                  ? 'bg-[var(--accent)] text-[var(--accent-contrast)] border-[var(--accent)]'
+                  : 'bg-[var(--bg-secondary)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {conv.subject || 'Support Thread'}
+            </button>
+          ))}
+        </div>
+      )}
 
       {!activeConv ? (
         <form

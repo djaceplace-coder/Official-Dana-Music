@@ -14,6 +14,42 @@ export type OfferStatus = 'draft' | 'approved' | 'paused' | 'expired';
 export type InquiryCategory = 'fans' | 'press' | 'booking';
 export type InquiryStatus = 'new' | 'contacted' | 'hold' | 'offer_sent' | 'booked' | 'declined' | 'closed';
 export type UserRole = 'super_admin' | 'content_admin' | 'tour_admin' | 'fan_support' | 'partnerships' | 'member';
+export type OrderType =
+  | 'merch_order'
+  | 'vinyl_preorder'
+  | 'ticket_order'
+  | 'vip_experience'
+  | 'offer_claim'
+  | 'custom_request';
+export type OrderStatus =
+  | 'pending_review'
+  | 'awaiting_payment'
+  | 'confirmed'
+  | 'fulfilled'
+  | 'cancelled';
+
+export interface OrderRequest {
+  id: string;
+  referenceCode: string;
+  orderType: OrderType;
+  itemId?: string;
+  itemTitle: string;
+  quantity: number;
+  priceLabel?: string;
+  city?: string;
+  customerName: string;
+  customerEmail: string;
+  customerPhone?: string;
+  shippingAddress?: string;
+  notes?: string;
+  memberUid?: string;
+  status: OrderStatus;
+  adminNotes?: string;
+  fulfillmentCode?: string;
+  conversationId?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
 
 export interface ArtistProfile {
   id?: string;
@@ -447,6 +483,10 @@ export interface SiteSettings {
     youtube?: string;
     instagram?: string;
     tiktok?: string;
+    facebook?: string;
+    tidal?: string;
+    deezer?: string;
+    amazonMusic?: string;
   };
   updatedAt?: string;
 }

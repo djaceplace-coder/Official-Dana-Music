@@ -79,26 +79,46 @@ export const ContactPage: React.FC = () => {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
         <div className="lg:col-span-4 space-y-4">
+          <div className="p-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)] space-y-3">
+            <Mail className="w-4 h-4 text-[var(--accent)]" />
+            <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
+              Direct Management Desk
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+              Every message submitted through officialdanamusic.online is logged and routed directly to
+              the DANA Official Management Console by category.
+            </p>
+            <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)] text-xs text-[var(--text-secondary)]">
+              <div>
+                <p className="font-mono uppercase text-[10px] text-[var(--accent)]">
+                  Fan &amp; Diary Club
+                </p>
+                <p>Account support, vinyl pre-orders &amp; city hub notifications.</p>
+              </div>
+              <div>
+                <p className="font-mono uppercase text-[10px] text-[var(--accent)]">
+                  Press &amp; Radio
+                </p>
+                <p>Editorial features, EPK access &amp; Swiss/EU broadcast interviews.</p>
+              </div>
+              <div>
+                <p className="font-mono uppercase text-[10px] text-[var(--accent)]">
+                  Booking &amp; Sync
+                </p>
+                <p>Festival billing, Swiss/German club routing &amp; co-writing inquiries.</p>
+              </div>
+            </div>
+          </div>
+
           <div className="p-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)] space-y-2">
             <MapPin className="w-4 h-4 text-[var(--accent)]" />
             <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
-              Home Base
+              Home Base &amp; Label
             </h2>
             <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
               Biel/Bienne &amp; Zurich, Switzerland
               <br />
-              Label: Mouthwatering Records (Bern)
-            </p>
-          </div>
-
-          <div className="p-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)] space-y-2">
-            <Mail className="w-4 h-4 text-[var(--accent)]" />
-            <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
-              Response Routing
-            </h2>
-            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-              All messages logged here sync directly to DANA Official Management&rsquo;s inbox for
-              timely press, booking, and fan review.
+              Recorded with Mouthwatering Records · Bern
             </p>
           </div>
         </div>

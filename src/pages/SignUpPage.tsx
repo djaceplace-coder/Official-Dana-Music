@@ -40,7 +40,7 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({ navigate }) => {
   const segmentOptions = [
     { id: 'diary_club', label: 'Diary Club Core' },
     { id: 'swiss_tour_fan', label: 'Swiss & DE Tour Alerts' },
-    { id: 'tiktok_community', label: '@danamusic.ch Demos' },
+    { id: 'tiktok_community', label: 'Bedroom Demo Drops' },
     { id: 'vinyl_collector', label: 'Vinyl & Zine Drops' },
   ];
 

@@ -16,27 +16,45 @@ export const ListenHubPage: React.FC<ListenHubPageProps> = ({ navigate, onSelect
   const platforms = [
     {
       name: 'Spotify',
-      subtitle: 'Complete albums, EPs & 2025–2026 singles',
-      url: siteSettings.socialLinks?.spotify || 'https://open.spotify.com/search/DANA%20Teary-Eyed',
+      subtitle: 'Official DANA artist catalog — albums, EPs & 2025–2026 singles',
+      url:
+        siteSettings.socialLinks?.spotify ||
+        'https://open.spotify.com/artist/3rQLVRDmnGhPhFBp4Q35Rr',
       icon: Headphones,
     },
     {
       name: 'Apple Music',
-      subtitle: 'Lossless audio for Teary-Eyed & Future Daughters',
-      url: siteSettings.socialLinks?.appleMusic || 'https://music.apple.com/search?term=DANA%20Teary-Eyed',
+      subtitle: 'Lossless audio for Teary-Eyed, Future Daughters & singles',
+      url:
+        siteSettings.socialLinks?.appleMusic ||
+        'https://music.apple.com/search?term=DANA%20Teary-Eyed',
       icon: Music2,
     },
     {
-      name: 'YouTube Official',
-      subtitle: 'Live Swiss sessions, official videos & acoustic sets',
-      url: siteSettings.socialLinks?.youtube || 'https://www.youtube.com/results?search_query=DANA+music+switzerland',
-      icon: Video,
+      name: 'TIDAL',
+      subtitle: 'Hi-Fi & master streaming on official DANA artist profile',
+      url: siteSettings.socialLinks?.tidal || 'https://listen.tidal.com/artist/63165240',
+      icon: Headphones,
     },
     {
-      name: 'TikTok (@danamusic.ch)',
-      subtitle: 'Unfiltered bedroom demos & viral chorus previews',
-      url: siteSettings.socialLinks?.tiktok || 'https://www.tiktok.com/@danamusic.ch',
-      icon: ExternalLink,
+      name: 'Deezer',
+      subtitle: 'Complete European streaming catalog & playlists',
+      url: siteSettings.socialLinks?.deezer || 'https://www.deezer.com/fr/artist/333990621',
+      icon: Music2,
+    },
+    {
+      name: 'Amazon Music',
+      subtitle: 'Official digital releases & album streams',
+      url:
+        siteSettings.socialLinks?.amazonMusic ||
+        'https://www.amazon.com/music/player/artists/B0FGHNP6Y1',
+      icon: Headphones,
+    },
+    {
+      name: 'YouTube — DANA Official',
+      subtitle: 'All 8 official music videos, live films & visualizers',
+      url: siteSettings.socialLinks?.youtube || 'https://www.youtube.com/watch?v=MotVzfY7CSM',
+      icon: Video,
     },
   ];
 
@@ -44,7 +62,7 @@ export const ListenHubPage: React.FC<ListenHubPageProps> = ({ navigate, onSelect
     <div className="space-y-12 pb-16 max-w-5xl mx-auto">
       <SEOHead
         title="Listen Hub — Stream DANA Everywhere"
-        description="Official streaming links for Swiss pop & soul artist DANA on Spotify, Apple Music, YouTube, and TikTok @danamusic.ch."
+        description="Official streaming links for Swiss pop & soul artist DANA on Spotify, Apple Music, TIDAL, Deezer, Amazon Music, and YouTube via officialdanamusic.online."
         canonicalPath="/music/listen"
       />
 
@@ -57,7 +75,7 @@ export const ListenHubPage: React.FC<ListenHubPageProps> = ({ navigate, onSelect
         </h1>
         <p className="text-sm text-[var(--text-secondary)]">
           Direct verified links to DANA&rsquo;s entire Mouthwatering Records and Sophie Records
-          discography—plus raw bedroom demos on TikTok.
+          discography across major streaming platforms.
         </p>
       </section>
 

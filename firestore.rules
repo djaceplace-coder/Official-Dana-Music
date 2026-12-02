@@ -158,6 +158,38 @@ service cloud.firestore {
         isRequiredString(data, 'createdAt', 1, 50);
     }
 
+    function isValidOrderCreate(data) {
+      return data.keys().hasAll([
+          'referenceCode', 'orderType', 'itemTitle', 'quantity',
+          'customerName', 'customerEmail', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'referenceCode', 'orderType', 'itemId', 'itemTitle', 'quantity',
+          'priceLabel', 'city', 'customerName', 'customerEmail',
+          'customerPhone', 'shippingAddress', 'notes', 'memberUid',
+          'status', 'conversationId', 'createdAt'
+        ]) &&
+        isRequiredString(data, 'referenceCode', 3, 40) &&
+        data.orderType in ['merch_order', 'vinyl_preorder', 'ticket_order', 'vip_experience', 'offer_claim', 'custom_request'] &&
+        isOptionalString(data, 'itemId', 128) &&
+        isRequiredString(data, 'itemTitle', 1, 250) &&
+        data.quantity is number &&
+        data.quantity >= 1 &&
+        data.quantity <= 20 &&
+        isOptionalString(data, 'priceLabel', 100) &&
+        isOptionalString(data, 'city', 100) &&
+        isRequiredString(data, 'customerName', 1, 120) &&
+        isRequiredString(data, 'customerEmail', 3, 150) &&
+        isOptionalString(data, 'customerPhone', 50) &&
+        isOptionalString(data, 'shippingAddress', 500) &&
+        isOptionalString(data, 'notes', 2000) &&
+        isOptionalString(data, 'memberUid', 128) &&
+        (!('memberUid' in data) || data.memberUid == null || (isSignedIn() && data.memberUid == request.auth.uid)) &&
+        isOptionalString(data, 'conversationId', 128) &&
+        data.status == 'pending_review' &&
+        isRequiredString(data, 'createdAt', 1, 50);
+    }
+
     function isValidTicketClick(data) {
       return data.keys().hasAll(['showId', 'cityId', 'timestamp']) &&
         data.keys().hasOnly(['showId', 'cityId', 'timestamp']) &&
@@ -345,8 +377,31 @@ service cloud.firestore {
     // ---------------------------------------------------------
     match /inquiries/{inquiryId} {
       allow create: if isValidId(inquiryId) && isValidInquiry(incoming());
-      allow get, list: if isAdmin();
+      allow get: if isValidId(inquiryId) && isSignedIn() && (
+        isAdmin() || (request.auth.token.email != null && existing().email == request.auth.token.email)
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() || (request.auth.token.email != null && resource.data.email == request.auth.token.email)
+      );
       allow update, delete: if isValidId(inquiryId) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Orders, Ticket Requests & Reservations
+    // ---------------------------------------------------------
+    match /orders/{orderId} {
+      allow create: if isValidId(orderId) && isValidOrderCreate(incoming());
+      allow get: if isValidId(orderId) && isSignedIn() && (
+        isAdmin() ||
+        existing().memberUid == request.auth.uid ||
+        (request.auth.token.email != null && existing().customerEmail == request.auth.token.email)
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        resource.data.memberUid == request.auth.uid ||
+        (request.auth.token.email != null && resource.data.customerEmail == request.auth.token.email)
+      );
+      allow update, delete: if isValidId(orderId) && isAdmin();
     }
 
     // ---------------------------------------------------------

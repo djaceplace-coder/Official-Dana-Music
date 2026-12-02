@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ChevronDown, ExternalLink } from 'lucide-react';
+import { ArrowRight, ChevronDown } from 'lucide-react';
 import { PartnerOffer } from '../../types/database';
 import { useDatabase } from '../../context/DatabaseContext';
 import { resolveArtistImage } from '../../data/artist-media';
@@ -10,7 +10,7 @@ interface OfferCardProps {
 }
 
 export const OfferCard: React.FC<OfferCardProps> = ({ offer, index = 0 }) => {
-  const { recordOfferClick, cities } = useDatabase();
+  const { recordOfferClick, cities, openOrderRequest } = useDatabase();
   const [finePrintOpen, setFinePrintOpen] = useState(false);
 
   const city = offer.cityId ? cities.find((c) => c.id === offer.cityId) : null;
@@ -18,6 +18,17 @@ export const OfferCard: React.FC<OfferCardProps> = ({ offer, index = 0 }) => {
 
   const handleClick = () => {
     recordOfferClick(offer.id);
+    openOrderRequest({
+      orderType: offer.ticketRelated
+        ? 'ticket_order'
+        : offer.offerType === 'vinyl'
+        ? 'vinyl_preorder'
+        : 'offer_claim',
+      itemId: offer.id,
+      itemTitle: offer.headline,
+      priceLabel: offer.ctaLabel || 'Official Offer',
+      city: city?.name,
+    });
   };
 
   return (
@@ -64,16 +75,14 @@ export const OfferCard: React.FC<OfferCardProps> = ({ offer, index = 0 }) => {
 
         {/* Action */}
         <div className="pt-1">
-          <a
-            href={offer.ctaUrl}
-            target={offer.ctaUrl.startsWith('http') ? '_blank' : undefined}
-            rel={offer.ctaUrl.startsWith('http') ? 'noopener noreferrer' : undefined}
+          <button
+            type="button"
             onClick={handleClick}
             className="fx-tactile w-full py-2.5 px-4 text-xs font-semibold rounded-lg bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] flex items-center justify-center gap-1.5"
           >
-            <span>{offer.ctaLabel || 'View Offer'}</span>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
+            <span>{offer.ctaLabel || 'Request Offer'}</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
 

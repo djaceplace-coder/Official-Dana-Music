@@ -1,5 +1,5 @@
 import React from 'react';
-import { Clock, ExternalLink } from 'lucide-react';
+import { Clock, Ticket } from 'lucide-react';
 import { Show } from '../../types/database';
 import { useDatabase } from '../../context/DatabaseContext';
 
@@ -9,7 +9,7 @@ interface TourDateRowProps {
 }
 
 export const TourDateRow: React.FC<TourDateRowProps> = ({ show, onViewShow }) => {
-  const { cities, venues, recordTicketClick } = useDatabase();
+  const { cities, venues, recordTicketClick, openOrderRequest } = useDatabase();
 
   const city = cities.find((c) => c.id === show.cityId);
   const venue = venues.find((v) => v.id === show.venueId);
@@ -44,6 +44,13 @@ export const TourDateRow: React.FC<TourDateRowProps> = ({ show, onViewShow }) =>
   const handleTicketClick = (e: React.MouseEvent) => {
     e.stopPropagation();
     recordTicketClick(show.id, show.cityId);
+    openOrderRequest({
+      orderType: 'ticket_order',
+      itemId: show.id,
+      itemTitle: `${venue?.name || 'Official Show'} — ${city?.name || 'Switzerland'} (${show.date})`,
+      priceLabel: show.priceLabel,
+      city: city?.name,
+    });
   };
 
   return (
@@ -122,21 +129,15 @@ export const TourDateRow: React.FC<TourDateRowProps> = ({ show, onViewShow }) =>
           >
             View Recap
           </button>
-        ) : show.officialTicketUrl ? (
-          <a
-            href={show.officialTicketUrl}
-            target="_blank"
-            rel="noopener noreferrer"
+        ) : (
+          <button
+            type="button"
             onClick={handleTicketClick}
             className="fx-tactile px-5 py-2.5 text-xs font-semibold rounded-lg bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] inline-flex items-center gap-1.5 whitespace-nowrap"
           >
-            <span>Get Tickets</span>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
-        ) : (
-          <span className="px-4 py-2 text-xs font-medium text-[var(--text-muted)] bg-[var(--bg-elevated)] rounded-lg border border-[var(--border-subtle)] whitespace-nowrap">
-            Coming Soon
-          </span>
+            <Ticket className="w-3.5 h-3.5" />
+            <span>Request Tickets</span>
+          </button>
         )}
       </div>
     </div>

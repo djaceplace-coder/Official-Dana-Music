@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowLeft, Calendar, Clock, ExternalLink, MapPin, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowLeft, Calendar, Clock, MapPin, ShieldCheck, Sparkles, Ticket } from 'lucide-react';
 import { Show } from '../types/database';
 import { useDatabase } from '../context/DatabaseContext';
 import { SEOHead } from '../components/common/SEOHead';
@@ -11,7 +11,7 @@ interface ShowDetailPageProps {
 }
 
 export const ShowDetailPage: React.FC<ShowDetailPageProps> = ({ show, onBack, navigate }) => {
-  const { cities, venues, recordTicketClick } = useDatabase();
+  const { cities, venues, recordTicketClick, openOrderRequest } = useDatabase();
 
   const city = cities.find((c) => c.id === show.cityId);
   const venue = venues.find((v) => v.id === show.venueId);
@@ -109,7 +109,7 @@ export const ShowDetailPage: React.FC<ShowDetailPageProps> = ({ show, onBack, na
           </div>
         )}
 
-        {!isPast && show.officialTicketUrl && (
+        {!isPast && show.status !== 'cancelled' && (
           <div className="pt-4 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-0.5">
               <p className="text-sm font-semibold text-[var(--text-primary)] tabular-nums">
@@ -117,19 +117,26 @@ export const ShowDetailPage: React.FC<ShowDetailPageProps> = ({ show, onBack, na
               </p>
               <p className="text-xs text-[var(--text-muted)] flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent)]" />
-                <span>Verified Box Office: {show.ticketVendorName}</span>
+                <span>Verified Desk: officialdanamusic.online Direct Box Office</span>
               </p>
             </div>
-            <a
-              href={show.officialTicketUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => recordTicketClick(show.id, show.cityId)}
+            <button
+              type="button"
+              onClick={() => {
+                recordTicketClick(show.id, show.cityId);
+                openOrderRequest({
+                  orderType: 'ticket_order',
+                  itemId: show.id,
+                  itemTitle: `${venue?.name || 'Official Show'} — ${city?.name || 'Switzerland'} (${show.date})`,
+                  priceLabel: show.priceLabel,
+                  city: city?.name,
+                });
+              }}
               className="fx-tactile px-6 py-3 rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] text-sm font-semibold inline-flex items-center justify-center gap-2"
             >
-              <span>Buy Official Tickets</span>
-              <ExternalLink className="w-4 h-4" />
-            </a>
+              <Ticket className="w-4 h-4" />
+              <span>Request Official Tickets</span>
+            </button>
           </div>
         )}
       </section>
@@ -153,14 +160,21 @@ export const ShowDetailPage: React.FC<ShowDetailPageProps> = ({ show, onBack, na
                   </h3>
                   <p className="text-xs text-[var(--text-secondary)] max-w-xl">{exp.description}</p>
                 </div>
-                <a
-                  href={exp.officialTicketUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <button
+                  type="button"
+                  onClick={() =>
+                    openOrderRequest({
+                      orderType: 'vip_experience',
+                      itemId: exp.id,
+                      itemTitle: `${exp.title} (${venue?.name || 'Official Show'})`,
+                      priceLabel: exp.priceLabel,
+                      city: city?.name,
+                    })
+                  }
                   className="fx-tactile px-4 py-2.5 rounded-xl border border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-contrast)] text-xs font-semibold whitespace-nowrap text-center"
                 >
                   {exp.priceLabel} · Reserve
-                </a>
+                </button>
               </div>
             ))}
           </div>

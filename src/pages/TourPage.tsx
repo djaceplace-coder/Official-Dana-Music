@@ -37,7 +37,7 @@ export const TourPage: React.FC<TourPageProps> = ({ navigate, onSelectShow }) =>
     <div className="space-y-14 pb-16">
       <SEOHead
         title="Tour & City Hubs — DANA Live in Switzerland & Germany"
-        description="Official DANA live schedule including Adelboden Live (March 2027), Swiss & German club dates, city hubs, and 200+ concert festival archive."
+        description="Official DANA live schedule including «Like A Girl» Album Release Show at Mühle Hunziken (30.04.2027), Adelboden Live (March 2027), and European club dates."
         canonicalPath="/tour"
         ogImage={ARTIST_MEDIA.liveStageSwiss}
       />
@@ -56,15 +56,19 @@ export const TourPage: React.FC<TourPageProps> = ({ navigate, onSelectShow }) =>
 
         <div className="relative z-10 p-8 sm:p-12 max-w-2xl space-y-5">
           <p className="text-xs font-mono uppercase tracking-[0.22em] text-[var(--accent)]">
-            200+ Concerts Across Switzerland &amp; Germany
+            200+ Concerts Across Europe
           </p>
           <h1 className="font-display text-4xl sm:text-5xl font-semibold text-[var(--text-primary)] leading-tight">
-            Live Dates &amp; Alpine Showcases
+            Live Dates &amp; Album Release Show
           </h1>
           <p className="text-sm sm:text-base text-[var(--text-secondary)] leading-relaxed">
-            Built on the road from Biel/Bienne&rsquo;s Le Singe and Zurich&rsquo;s Exil to Montreux
-            Jazz Festival and five German club runs. Confirmed next major stop:{' '}
-            <strong className="text-[var(--text-primary)]">Adelboden Live (March 2027)</strong>.
+            Built on the road from Montreux Jazz Festival and five German club tours. Highlights
+            ahead: <strong className="text-[var(--text-primary)]">Adelboden Live (March 2027)</strong>{' '}
+            and the official{' '}
+            <strong className="text-[var(--text-primary)]">
+              &laquo;Like A Girl&raquo; Plattentaufe at Mühle Hunziken (30.04.2027)
+            </strong>
+            .
           </p>
           <div className="flex flex-wrap gap-3 pt-1">
             <button
@@ -93,7 +97,7 @@ export const TourPage: React.FC<TourPageProps> = ({ navigate, onSelectShow }) =>
               Upcoming Shows ({filteredShows.length})
             </h2>
             <p className="text-xs text-[var(--text-muted)]">
-              Tickets are always sold exclusively through verified venue and festival box offices.
+              Requests and ticket allocations are managed directly via officialdanamusic.online Management Desk.
             </p>
           </div>
 

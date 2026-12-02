@@ -34,10 +34,24 @@ export const AboutPage: React.FC = () => {
     },
     {
       year: '2024 – 2026',
-      title: 'Teary-Eyed, Viral @danamusic.ch & European Songwriting',
+      title: 'Teary-Eyed, Late-Night Songwriting & European Circle',
       detail:
         'Released sophomore LP Teary-Eyed (Sept/Oct 2024) with her first headline Swiss club tour, followed by 2025–2026 singles ("Grow Back Closer", "Low Tide", "Grown Ass Woman", "Blindsided", "Darling You\'re The Worst", "Somewhere"), returning to Montreux Jazz Festival (2025) and writing hits across Europe.',
     },
+    {
+      year: 'Spring 2027',
+      title: '«Like A Girl» 3rd Studio Album & Mühle Hunziken Plattentaufe',
+      detail:
+        'Following Adelboden Live (March 2027), DANA releases her 3rd studio album «Like A Girl» (Spring 2027), celebrated live with her five-piece band on April 30, 2027 at Mühle Hunziken, Rubigen.',
+    },
+  ];
+
+  const liveBand = [
+    { name: 'Dana Burkhard', role: 'Vocals' },
+    { name: 'Meret Siebenhaar', role: 'Keys & Backing Vocals' },
+    { name: 'Berenice Courvoisier', role: 'Guitar & Backing Vocals' },
+    { name: 'Joël Burkhard', role: 'Bass' },
+    { name: 'Mattia Ferrari', role: 'Drums' },
   ];
 
   const swissPillars = [
@@ -81,10 +95,10 @@ export const AboutPage: React.FC = () => {
   return (
     <div className="space-y-16 pb-16">
       <SEOHead
-        title="About DANA — Biography, Roots & Songwriting Credits"
-        description="Official biography of Swiss pop & soul singer-songwriter Dana Burkhard (DANA): Biel/Bienne roots, ZHdK training, Platzspitzbaby, SRF 3 Best Talent, Mouthwatering Records, and European co-writing."
+        title="About DANA — Biography, Live Band & Songwriting Credits"
+        description="Official biography of Swiss pop & soul singer-songwriter Dana Burkhard (DANA): Biel/Bienne roots, ZHdK training, Der Bund review, five-piece band lineup, and upcoming 2027 album «Like A Girl»."
         canonicalPath="/about"
-        ogImage={ARTIST_MEDIA.futureDaughtersPress}
+        ogImage={ARTIST_MEDIA.officialHeroFretz}
       />
 
       {/* Editorial Bio Hero */}
@@ -123,18 +137,31 @@ export const AboutPage: React.FC = () => {
             {artistProfile.longBio}
           </div>
 
+          {/* Press Acclaim Quote */}
+          <blockquote className="p-6 rounded-2xl border-l-4 border-[var(--accent)] bg-[var(--bg-secondary)] space-y-2">
+            <p className="font-display text-lg italic text-[var(--text-primary)] leading-relaxed">
+              &ldquo;And then there is Dana&rsquo;s voice, seeping into your soul like honey. A
+              voice with charisma that unfolds a force and seems capable of anything: to scratch,
+              to flatter, to wound &ndash; and to heal.&rdquo;
+            </p>
+            <footer className="text-[11px] font-mono uppercase tracking-widest text-[var(--accent)]">
+              &laquo;Der Bund&raquo;
+            </footer>
+          </blockquote>
+
           {/* Core Influences & Ethos Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
             <div className="p-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)] space-y-2">
               <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-[var(--accent)]">
                 <Disc3 className="w-4 h-4" />
-                <span>Harmonic Roots</span>
+                <span>Sonic Palette</span>
               </div>
               <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                Raised on soul, jazz, and timeless songcraft—citing{' '}
-                <strong className="text-[var(--text-primary)]">Bill Withers</strong>,{' '}
-                <strong className="text-[var(--text-primary)]">Marvin Gaye</strong>, and{' '}
-                <strong className="text-[var(--text-primary)]">Joss Stone</strong> as primary vocal anchors.
+                Rooted in <strong className="text-[var(--text-primary)]">Bill Withers</strong>,{' '}
+                <strong className="text-[var(--text-primary)]">Marvin Gaye</strong> &amp;{' '}
+                <strong className="text-[var(--text-primary)]">Joss Stone</strong>, weaving indie
+                pop, near-gospel choirs, and 70s/80s guitars alongside peers like Holly Humberstone,
+                Griff, and Lola Young.
               </p>
             </div>
 
@@ -144,12 +171,36 @@ export const AboutPage: React.FC = () => {
                 <span>Diary-Entry Ethos</span>
               </div>
               <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                Described as &ldquo;a warm hug or a shoulder to lean on&rdquo;—fusing unapologetic
-                feminist wit (<em>Mama Aren&rsquo;t You Angry</em>, <em>Grown Ass Woman</em>) with
-                vulnerable reflections on chosen family (<em>Making Up a Dad</em>).
+                Unfiltered truths on mental health, chosen family, self-empowerment, and womanhood
+                (<em>Mama Aren&rsquo;t You Angry</em>, <em>Grown Ass Woman</em>,{' '}
+                <em>Making Up a Dad</em>).
               </p>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* Official Five-Piece Live Band Lineup */}
+      <section className="rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)] p-6 sm:p-10 space-y-6">
+        <div className="space-y-1.5">
+          <p className="text-xs font-mono uppercase tracking-[0.2em] text-[var(--accent)]">
+            Live Band Roster · Official Tour Lineup
+          </p>
+          <h2 className="font-display text-3xl font-semibold text-[var(--text-primary)]">
+            DANA Live On Stage
+          </h2>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          {liveBand.map((player) => (
+            <div
+              key={player.name}
+              className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 space-y-1"
+            >
+              <p className="text-sm font-bold text-[var(--text-primary)]">{player.name}</p>
+              <p className="text-xs text-[var(--accent)] font-mono">{player.role}</p>
+            </div>
+          ))}
         </div>
       </section>
 
@@ -189,7 +240,7 @@ export const AboutPage: React.FC = () => {
       <section className="space-y-6">
         <div className="space-y-1.5">
           <p className="text-xs font-mono uppercase tracking-[0.2em] text-[var(--accent)]">
-            Chronology · 2014–2026
+            Chronology · 2014–2027
           </p>
           <h2 className="font-display text-3xl font-semibold text-[var(--text-primary)]">
             Career Milestones

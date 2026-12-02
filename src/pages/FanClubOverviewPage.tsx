@@ -26,7 +26,7 @@ export const FanClubOverviewPage: React.FC<FanClubOverviewPageProps> = ({ naviga
     {
       icon: Sparkles,
       title: 'Unfiltered Bedroom Demos',
-      body: 'Extended acoustic voice notes, chord sheets, and behind-the-song reflections growing directly out of the @danamusic.ch community.',
+      body: 'Extended acoustic voice notes, chord sheets, and behind-the-song reflections shared exclusively with the official Diary Club community.',
     },
     {
       icon: MessageSquare,
@@ -56,8 +56,8 @@ export const FanClubOverviewPage: React.FC<FanClubOverviewPageProps> = ({ naviga
             </h1>
             <p className="text-sm sm:text-base text-[var(--text-secondary)] leading-relaxed max-w-xl">
               Built for listeners who treat DANA&rsquo;s songs like late-night therapy—whether you
-              found her at Montreux Jazz Festival, singing along in Biel/Bienne, or scrolling
-              bedroom demos on <span className="font-mono text-[var(--text-primary)]">@danamusic.ch</span>.
+              found her at Montreux Jazz Festival, singing along in Biel/Bienne, or listening to
+              late-night bedroom demos.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-2">

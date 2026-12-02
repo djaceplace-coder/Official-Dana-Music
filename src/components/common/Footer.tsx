@@ -35,14 +35,14 @@ export const Footer: React.FC<FooterProps> = ({ navigate }) => {
                   <ExternalLink className="w-3 h-3" />
                 </a>
               )}
-              {siteSettings.socialLinks?.appleMusic && (
+              {siteSettings.socialLinks?.youtube && (
                 <a
-                  href={siteSettings.socialLinks.appleMusic}
+                  href={siteSettings.socialLinks.youtube}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent)] flex items-center gap-1"
                 >
-                  <span>Apple Music</span>
+                  <span>YouTube</span>
                   <ExternalLink className="w-3 h-3" />
                 </a>
               )}
@@ -53,7 +53,7 @@ export const Footer: React.FC<FooterProps> = ({ navigate }) => {
                   rel="noopener noreferrer"
                   className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent)] flex items-center gap-1"
                 >
-                  <span>TikTok @danamusic.ch</span>
+                  <span>TikTok</span>
                   <ExternalLink className="w-3 h-3" />
                 </a>
               )}
@@ -65,6 +65,50 @@ export const Footer: React.FC<FooterProps> = ({ navigate }) => {
                   className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent)] flex items-center gap-1"
                 >
                   <span>Instagram</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+              {siteSettings.socialLinks?.facebook && (
+                <a
+                  href={siteSettings.socialLinks.facebook}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent)] flex items-center gap-1"
+                >
+                  <span>Facebook</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+              {siteSettings.socialLinks?.tidal && (
+                <a
+                  href={siteSettings.socialLinks.tidal}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent)] flex items-center gap-1"
+                >
+                  <span>TIDAL</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+              {siteSettings.socialLinks?.deezer && (
+                <a
+                  href={siteSettings.socialLinks.deezer}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent)] flex items-center gap-1"
+                >
+                  <span>Deezer</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+              {siteSettings.socialLinks?.amazonMusic && (
+                <a
+                  href={siteSettings.socialLinks.amazonMusic}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent)] flex items-center gap-1"
+                >
+                  <span>Amazon</span>
                   <ExternalLink className="w-3 h-3" />
                 </a>
               )}

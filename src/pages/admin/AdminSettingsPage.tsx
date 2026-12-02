@@ -289,7 +289,7 @@ export const AdminSettingsPage: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {(['spotify', 'appleMusic', 'youtube', 'instagram', 'tiktok'] as const).map((key) => (
+            {(['spotify', 'appleMusic', 'youtube', 'tidal', 'deezer', 'amazonMusic'] as const).map((key) => (
               <div key={key} className="space-y-1">
                 <label className="text-gray-400 uppercase font-mono text-[10px]">{key} URL</label>
                 <input

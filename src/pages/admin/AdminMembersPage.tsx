@@ -66,7 +66,7 @@ export const AdminMembersPage: React.FC = () => {
   const availableSegments = [
     { id: 'diary_club', label: 'Diary Club Core' },
     { id: 'swiss_tour_fan', label: 'Swiss & DE Tour Fan' },
-    { id: 'tiktok_community', label: '@danamusic.ch Demos' },
+    { id: 'tiktok_community', label: 'Bedroom Demo Drops' },
     { id: 'vinyl_collector', label: 'Vinyl Collector' },
     { id: 'press', label: 'Press / Media' },
     { id: 'venue_contact', label: 'Venue / Promoter' },

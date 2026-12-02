@@ -1,30 +1,75 @@
 import React, { useState } from 'react';
-import { Camera, ExternalLink, FileText, Video } from 'lucide-react';
+import { Camera, ExternalLink, FileText, Play, Video } from 'lucide-react';
 import { SEOHead } from '../components/common/SEOHead';
-import { OFFICIAL_PHOTO_GALLERY } from '../data/artist-media';
+import { ARTIST_MEDIA, OFFICIAL_PHOTO_GALLERY } from '../data/artist-media';
 
 interface MediaHubPageProps {
   navigate: (route: string) => void;
 }
 
+const OFFICIAL_VIDEOS = [
+  {
+    id: '3s_lDp8OGZw',
+    title: 'Best I Can Do',
+    tag: 'Official Visualizer · Teary-Eyed',
+    year: '2024',
+  },
+  {
+    id: 'MotVzfY7CSM',
+    title: "Mama Aren't You Angry",
+    tag: 'Official Music Video · Teary-Eyed',
+    year: '2024',
+  },
+  {
+    id: 'fZIuaMco5nM',
+    title: "Mama Aren't You Angry",
+    tag: 'Official Live Video',
+    year: '2024',
+  },
+  {
+    id: 'MfV4IuLTKNc',
+    title: 'Future Daughters',
+    tag: 'Official Music Video',
+    year: '2022',
+  },
+  {
+    id: 'CO4EYSmqB_o',
+    title: 'Coming Home',
+    tag: 'Official Music Video',
+    year: '2022',
+  },
+  {
+    id: 'QYXwblm5iLM',
+    title: 'Making Up A Dad',
+    tag: 'Official Music Video',
+    year: '2022',
+  },
+  {
+    id: 'CHjaOih0Ajo',
+    title: 'Pretty Face',
+    tag: 'Official Stop Motion Video',
+    year: '2020',
+  },
+  {
+    id: 'UXdiBZcG4kg',
+    title: 'Blue',
+    tag: 'Official Music Video · True EP',
+    year: '2019',
+  },
+];
+
 export const MediaHubPage: React.FC<MediaHubPageProps> = ({ navigate }) => {
   const [selectedPhotoId, setSelectedPhotoId] = useState<string | null>(null);
+  const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
   const activePhoto = OFFICIAL_PHOTO_GALLERY.find((p) => p.id === selectedPhotoId);
 
   const videoHighlights = [
     {
-      title: '@danamusic.ch — Bedroom Demo Diaries',
-      platform: 'TikTok Official',
-      description:
-        'Unscripted late-night piano and guitar hooks that sparked viral momentum around Teary-Eyed, "Grown Ass Woman", and "Darling You\'re The Worst".',
-      url: 'https://www.tiktok.com/@danamusic.ch',
-    },
-    {
-      title: 'DANA — Official Live Sessions & Music Videos',
+      title: 'DANA Official YouTube Channel',
       platform: 'YouTube Official',
       description:
-        'Full-band Swiss performances, stripped-back acoustic sessions, and official visuals from Future Daughters and Teary-Eyed.',
-      url: 'https://www.youtube.com/results?search_query=DANA+music+switzerland',
+        'Full-band Swiss performances, stripped-back acoustic sessions, and all 8 official music videos from Future Daughters and Teary-Eyed.',
+      url: 'https://www.youtube.com/watch?v=MotVzfY7CSM',
     },
     {
       title: 'SRF 3 Best Talent & Swiss Radio Features',
@@ -33,14 +78,22 @@ export const MediaHubPage: React.FC<MediaHubPageProps> = ({ navigate }) => {
         'Spotlight interviews and live radio performances celebrating DANA’s 2022 SRF 3 Best Talent award and 2023 Swiss Music Award nomination.',
       url: 'https://www.srf.ch/radio-srf-3',
     },
+    {
+      title: 'Mouthwatering Records Visual Archive',
+      platform: 'Bern Independent Label',
+      description:
+        'Official vinyl pressings, sleeve art directions, and Swiss album launch highlights from Future Daughters, Teary-Eyed, and Like A Girl.',
+      url: 'https://www.mouthwateringrecords.com',
+    },
   ];
 
   return (
     <div className="space-y-14 pb-16">
       <SEOHead
-        title="Media Hub — 35mm Photography, Videos & Press"
-        description="Official 35mm photography, @danamusic.ch TikTok bedroom demos, live sessions, and press kit for Swiss singer-songwriter DANA."
+        title="Media Hub — Official Photography, Videos & Press"
+        description="Official photography by Andrin Fretz, Mouthwatering Records visuals, all 8 official music videos, and Press Kit for Swiss singer-songwriter DANA on officialdanamusic.online."
         canonicalPath="/media"
+        ogImage={ARTIST_MEDIA.officialHeroFretz}
       />
 
       <section className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-[var(--border-subtle)] pb-8">
@@ -52,8 +105,8 @@ export const MediaHubPage: React.FC<MediaHubPageProps> = ({ navigate }) => {
             Media Hub
           </h1>
           <p className="text-sm text-[var(--text-secondary)]">
-            Warm 35mm editorial portraits, marbled vinyl studies, Swiss live concert frames, and
-            official video channels cleared for fans and journalists.
+            Official editorial portraits, sleeve art, Swiss live concert frames, and music videos
+            cleared for fans and journalists.
           </p>
         </div>
 
@@ -70,7 +123,7 @@ export const MediaHubPage: React.FC<MediaHubPageProps> = ({ navigate }) => {
       <section className="space-y-6">
         <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.2em] text-[var(--accent)]">
           <Camera className="w-4 h-4" />
-          <span>Cleared 35mm Photo Gallery ({OFFICIAL_PHOTO_GALLERY.length})</span>
+          <span>Cleared Official Photo &amp; Art Gallery ({OFFICIAL_PHOTO_GALLERY.length})</span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -103,6 +156,93 @@ export const MediaHubPage: React.FC<MediaHubPageProps> = ({ navigate }) => {
               </figcaption>
             </figure>
           ))}
+        </div>
+      </section>
+
+      {/* Official YouTube Music Videos & Visualizers */}
+      <section className="space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.2em] text-[var(--accent)]">
+              <Video className="w-4 h-4" />
+              <span>Official Video Vault ({OFFICIAL_VIDEOS.length})</span>
+            </div>
+            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[var(--text-primary)]">
+              Music Videos, Live Films &amp; Visualizers
+            </h2>
+          </div>
+
+          <a
+            href="https://www.youtube.com/watch?v=MotVzfY7CSM"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-xs font-semibold text-[var(--accent)] hover:text-[var(--accent-hover)] inline-flex items-center gap-1"
+          >
+            <span>Subscribe on YouTube</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
+          {OFFICIAL_VIDEOS.map((vid) => {
+            const isPlaying = activeVideoId === vid.id;
+            return (
+              <div
+                key={vid.id}
+                className="rounded-2xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-secondary)] flex flex-col justify-between"
+              >
+                <div className="relative aspect-video bg-[var(--bg-elevated)]">
+                  {isPlaying ? (
+                    <iframe
+                      src={`https://www.youtube.com/embed/${vid.id}?autoplay=1`}
+                      title={vid.title}
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                      className="w-full h-full border-0"
+                    />
+                  ) : (
+                    <button
+                      onClick={() => setActiveVideoId(vid.id)}
+                      className="w-full h-full relative group text-left"
+                    >
+                      <img
+                        src={`https://i.ytimg.com/vi/${vid.id}/hqdefault.jpg`}
+                        alt={`${vid.title} official video`}
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                      <div className="absolute inset-0 bg-black/35 flex items-center justify-center group-hover:bg-black/20 transition-colors">
+                        <span className="w-11 h-11 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] flex items-center justify-center shadow-lg">
+                          <Play className="w-5 h-5 fill-current ml-0.5" />
+                        </span>
+                      </div>
+                    </button>
+                  )}
+                </div>
+
+                <div className="p-4 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-mono uppercase text-[var(--accent)] truncate">
+                      {vid.year} · {vid.tag}
+                    </p>
+                    <h3 className="font-display text-base font-semibold text-[var(--text-primary)] truncate">
+                      {vid.title}
+                    </h3>
+                  </div>
+                  <a
+                    href={`https://www.youtube.com/watch?v=${vid.id}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`Watch ${vid.title} on YouTube`}
+                    className="p-2 rounded-lg border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--accent)] hover:border-[var(--accent)] shrink-0"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
 
@@ -146,7 +286,7 @@ export const MediaHubPage: React.FC<MediaHubPageProps> = ({ navigate }) => {
       <section className="space-y-5">
         <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.2em] text-[var(--accent)]">
           <Video className="w-4 h-4" />
-          <span>Video, Bedroom Demos &amp; Radio</span>
+          <span>Channels, Bedroom Demos &amp; Radio</span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">

@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useDatabase } from '../../context/DatabaseContext';
+import { useAuth } from '../../context/AuthContext';
 import {
   Inquiry,
   InquiryStatus,
@@ -155,7 +156,23 @@ export const buildTemplateDocument = (
   };
 };
 
+const mergeUniqueMessages = (existing: Message[], incoming: Message[]): Message[] => {
+  const map = new Map<string, Message>();
+  existing.forEach((m) => {
+    const key = m.id || `${m.senderRole}:${m.createdAt}:${m.body}`;
+    map.set(key, m);
+  });
+  incoming.forEach((m) => {
+    const key = m.id || `${m.senderRole}:${m.createdAt}:${m.body}`;
+    map.set(key, m);
+  });
+  return Array.from(map.values()).sort((a, b) =>
+    (a.createdAt || '').localeCompare(b.createdAt || '')
+  );
+};
+
 export const AdminInboxPage: React.FC = () => {
+  const { adminToken } = useAuth();
   const {
     inquiries,
     updateInquiryStatus,
@@ -203,17 +220,51 @@ export const AdminInboxPage: React.FC = () => {
       setConvoMessages([]);
       return;
     }
-    const q = query(collection(db, 'conversations', selectedConvo.id, 'messages'), orderBy('createdAt', 'asc'));
+
+    setConvoMessages([]);
+    let cancelled = false;
+    const loadServerConvoMessages = async () => {
+      if (!adminToken) return;
+      try {
+        const res = await fetch(`/api/chats/${selectedConvo.id}/messages`, {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { messages?: Message[] };
+          if (!cancelled && Array.isArray(data.messages)) {
+            setConvoMessages((prev) => mergeUniqueMessages(prev, data.messages!));
+          }
+        }
+      } catch {
+        // Non-fatal
+      }
+    };
+
+    if (adminToken) {
+      loadServerConvoMessages();
+    }
+
+    const q = query(
+      collection(db, 'conversations', selectedConvo.id, 'messages'),
+      orderBy('createdAt', 'asc')
+    );
     const unsub = onSnapshot(
       q,
       (snap) => {
         const msgs = snap.docs.map((d) => ({ ...(d.data() as Message), id: d.id }));
-        setConvoMessages(msgs);
+        if (msgs.length > 0) {
+          setConvoMessages((prev) => mergeUniqueMessages(prev, msgs));
+        }
       },
       () => {}
     );
-    return () => unsub();
-  }, [selectedConvo]);
+    const poll = adminToken ? setInterval(loadServerConvoMessages, 3500) : null;
+    return () => {
+      cancelled = true;
+      unsub();
+      if (poll) clearInterval(poll);
+    };
+  }, [selectedConvo?.id, adminToken]);
 
   const filteredInquiries = inquiries.filter((i) => {
     if (selectedCategory === 'all') return true;
@@ -339,15 +390,79 @@ export const AdminInboxPage: React.FC = () => {
     if (!targetMember || !newChatInitialMsg.trim()) return;
     setSendingReply(true);
     try {
-      const convId = await promptMemberChatFromAdmin(
-        targetMember,
-        newChatInitialMsg.trim(),
-        newChatSubject.trim() || 'Official Management Support'
-      );
+      const subjectLine = newChatSubject.trim() || 'Official Management Support';
+      const initialText = newChatInitialMsg.trim();
+      const convId = await promptMemberChatFromAdmin(targetMember, initialText, subjectLine);
       setShowNewChatModal(false);
       setNewChatInitialMsg('');
       const found = conversations.find((c) => c.id === convId);
-      if (found) setSelectedConvo(found);
+      const now = new Date().toISOString();
+      setSelectedConvo(
+        found || {
+          id: convId,
+          memberUid: targetMember.uid,
+          memberName: targetMember.displayName,
+          memberEmail: targetMember.email,
+          subject: subjectLine,
+          status: 'waiting',
+          requestedByMember: false,
+          initiatedByAdmin: true,
+          lastMessage: initialText,
+          lastMessageAt: now,
+          createdAt: now,
+        }
+      );
+      setActiveMode('chat');
+    } finally {
+      setSendingReply(false);
+    }
+  };
+
+  const handleConvertInquiryToChat = async (inquiry: Inquiry) => {
+    setSendingReply(true);
+    try {
+      const matchedMember = members.find(
+        (m) => m.email && inquiry.email && m.email.toLowerCase() === inquiry.email.toLowerCase()
+      );
+      const targetMember = matchedMember || {
+        uid: `visitor-${inquiry.id}`,
+        email: inquiry.email,
+        displayName: inquiry.name,
+        role: 'member' as const,
+        segments: ['diary_club'],
+        confirmed18Plus: true,
+        notificationPrefs: {
+          shows: true,
+          presales: true,
+          music: true,
+          offers: true,
+          messages: true,
+        },
+        status: 'active' as const,
+      };
+
+      const subjectLine = `Inquiry Follow-Up: ${inquiry.category.toUpperCase()} (${inquiry.name})`;
+      const openingMsg = `Hello ${inquiry.name}, we received your ${inquiry.category} inquiry on officialdanamusic.online ("${inquiry.message.slice(0, 140)}${inquiry.message.length > 140 ? '...' : ''}") and opened this direct management thread to assist you.`;
+      const convId = await promptMemberChatFromAdmin(targetMember, openingMsg, subjectLine);
+      await updateInquiryStatus(inquiry.id, 'contacted', inquiry.internalNotes);
+      const now = new Date().toISOString();
+      const found = conversations.find((c) => c.id === convId);
+      setSelectedConvo(
+        found || {
+          id: convId,
+          memberUid: targetMember.uid,
+          memberName: targetMember.displayName,
+          memberEmail: targetMember.email,
+          subject: subjectLine,
+          status: 'waiting',
+          requestedByMember: false,
+          initiatedByAdmin: true,
+          lastMessage: openingMsg,
+          lastMessageAt: now,
+          createdAt: now,
+        }
+      );
+      setActiveMode('chat');
     } finally {
       setSendingReply(false);
     }
@@ -822,7 +937,13 @@ export const AdminInboxPage: React.FC = () => {
             <div className="rounded-xl border border-[#2A2E3D] bg-[#14161D] divide-y divide-[#2A2E3D] overflow-hidden">
               {filteredConversations.length > 0 ? (
                 filteredConversations.map((convo) => {
-                  const member = members.find((m) => m.uid === convo.memberUid);
+                  const member = members.find(
+                    (m) =>
+                      m.uid === convo.memberUid ||
+                      (convo.memberEmail &&
+                        m.email &&
+                        m.email.toLowerCase() === convo.memberEmail.toLowerCase())
+                  );
                   return (
                     <div
                       key={convo.id}
@@ -886,7 +1007,13 @@ export const AdminInboxPage: React.FC = () => {
                       Live Member Support &amp; Order Validation &bull; {selectedConvo.subject}
                     </span>
                     <h3 className="text-base font-bold text-white">
-                      {members.find((m) => m.uid === selectedConvo.memberUid)?.displayName ||
+                      {members.find(
+                        (m) =>
+                          m.uid === selectedConvo.memberUid ||
+                          (selectedConvo.memberEmail &&
+                            m.email &&
+                            m.email.toLowerCase() === selectedConvo.memberEmail.toLowerCase())
+                      )?.displayName ||
                         selectedConvo.memberName ||
                         selectedConvo.memberUid}
                     </h3>
@@ -1193,7 +1320,15 @@ export const AdminInboxPage: React.FC = () => {
                       </a>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={sendingReply}
+                        onClick={() => handleConvertInquiryToChat(selectedInquiry)}
+                        className="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold text-[10px] flex items-center gap-1 hover:bg-emerald-500/30 disabled:opacity-50"
+                      >
+                        <UserPlus className="w-3 h-3" /> Convert to Live Chat
+                      </button>
                       <button
                         type="button"
                         onClick={() =>

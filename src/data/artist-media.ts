@@ -5,11 +5,15 @@ import danaBedroomDemo from '../assets/images/dana_bedroom_demo_1796218746372.jp
 import danaFutureDaughtersPress from '../assets/images/dana_future_daughters_1796218745702.jpg';
 
 /**
- * Official DANA (Dana Burkhard) curated visual assets bundled via Vite.
- * Warm 35mm film aesthetic reflecting her Biel/Bienne roots, Mouthwatering Records vinyl
- * releases, intimate Swiss club stages, and diary-entry bedroom sessions.
+ * Official DANA (Dana Burkhard) curated visual assets.
+ * Combines cleared photography & sleeve artwork with editorial 35mm film imagery
+ * reflecting her Biel/Bienne roots, Mouthwatering Records vinyl pressings, and Swiss club stages.
  */
 export const ARTIST_MEDIA = {
+  /** Official homepage wide key portrait © Andrin Fretz (yellow puff-sleeve top against blue sky) */
+  officialHeroFretz: '/assets/aistudio/DANA__Andrin_Fretz_HintergrundbildStart_43e394b5.jpg',
+  /** Official "Undefined" / Future Daughters framed collector sleeve artwork */
+  undefinedSleeveArt: '/assets/aistudio/OIP__2__74b98aab.webp',
   /** Sunlit Biel/Bienne studio window editorial portrait (16:9) */
   heroEditorial: danaHeroEditorial,
   /** Marbled burnt-orange & crimson Teary-Eyed 12-inch vinyl flatlay (1:1) */
@@ -24,15 +28,27 @@ export const ARTIST_MEDIA = {
 
 export const OFFICIAL_PHOTO_GALLERY = [
   {
-    id: 'photo-hero-biel',
-    url: ARTIST_MEDIA.heroEditorial,
-    title: 'Biel/Bienne Window Light — Official Key Portrait',
+    id: 'photo-hero-andrin-fretz',
+    url: ARTIST_MEDIA.officialHeroFretz,
+    title: 'Official Key Visual — Like A Girl Era',
     caption:
-      '35mm editorial session in DANA’s hometown of Biel/Bienne ahead of the 2026–2027 single era.',
-    credit: 'Mouthwatering Records Press Archive',
-    city: 'Biel/Bienne, BE',
+      'Official DANA portrait leading into the Spring 2027 album «Like A Girl» and Mühle Hunziken Plattentaufe.',
+    credit: '© Andrin Fretz',
+    city: 'Switzerland',
     year: '2026',
-    ratio: '16:9 Editorial',
+    ratio: '3:2 Wide Key Visual',
+    featured: true,
+  },
+  {
+    id: 'photo-undefined-sleeve',
+    url: ARTIST_MEDIA.undefinedSleeveArt,
+    title: 'Undefined / Future Daughters Sleeve Edition',
+    caption:
+      'Original physical sleeve presentation for "Undefined" from DANA’s SRF 3 Best Talent debut album era.',
+    credit: 'Mouthwatering Records / officialdanamusic.online',
+    city: 'Bern / Biel',
+    year: '2022',
+    ratio: '16:10 Collector Sleeve',
     featured: true,
   },
   {
@@ -52,7 +68,7 @@ export const OFFICIAL_PHOTO_GALLERY = [
     url: ARTIST_MEDIA.liveStageSwiss,
     title: 'Live on the Swiss Club Circuit',
     caption:
-      'Over 200 concerts across Switzerland and Germany—captured under warm amber stage lights with acoustic guitar.',
+      'Over 200 concerts across Switzerland and Europe—captured under warm amber stage lights with acoustic guitar.',
     credit: 'Official Tour Documentary',
     city: 'Zurich / Biel',
     year: '2025',
@@ -64,7 +80,7 @@ export const OFFICIAL_PHOTO_GALLERY = [
     url: ARTIST_MEDIA.bedroomDemo,
     title: 'Diary-Entry Bedroom Demo Session',
     caption:
-      'Unscripted piano & guitar songwriting moments echoing the raw @danamusic.ch TikTok community.',
+      'Unscripted piano & guitar songwriting moments from DANA’s late-night bedroom demo sessions.',
     credit: 'Official Artist Archive',
     city: 'Biel/Bienne, CH',
     year: '2026',
@@ -74,7 +90,7 @@ export const OFFICIAL_PHOTO_GALLERY = [
   {
     id: 'photo-future-daughters-press',
     url: ARTIST_MEDIA.futureDaughtersPress,
-    title: 'Future Daughters & Songwriter Press Portrait',
+    title: 'Studio Window Press Portrait',
     caption:
       'Cleared vertical press photograph for European festival billing, radio features, and EPK kits.',
     credit: 'Official Press Vault',
@@ -83,30 +99,49 @@ export const OFFICIAL_PHOTO_GALLERY = [
     ratio: '3:4 Press Portrait',
     featured: false,
   },
+  {
+    id: 'photo-hero-biel',
+    url: ARTIST_MEDIA.heroEditorial,
+    title: 'Biel/Bienne Acoustic Window Light',
+    caption:
+      '35mm editorial session in DANA’s hometown of Biel/Bienne ahead of the 2026 single run.',
+    credit: 'Mouthwatering Records Press Archive',
+    city: 'Biel/Bienne, BE',
+    year: '2026',
+    ratio: '16:9 Editorial',
+    featured: false,
+  },
 ] as const;
 
 const FALLBACK_CYCLE = [
-  ARTIST_MEDIA.heroEditorial,
+  ARTIST_MEDIA.officialHeroFretz,
   ARTIST_MEDIA.tearyEyedVinyl,
+  ARTIST_MEDIA.undefinedSleeveArt,
   ARTIST_MEDIA.liveStageSwiss,
   ARTIST_MEDIA.bedroomDemo,
   ARTIST_MEDIA.futureDaughtersPress,
 ];
 
+const LEGACY_BLOCKED_MARKERS = [
+  'unsplash.com',
+  'picsum.photos',
+  'placeholder.com',
+  'anthony_beastmode',
+  'ANTHONY_BEASTMODE',
+  'abm_header',
+  'f82c6d2d',
+  'f36b01c1',
+  '2a97166b',
+  '57cf2ab2',
+  '0af1d513',
+];
+
 /**
- * Resolves an image URL safely. Automatically replaces any empty, legacy, or external
- * placeholder paths with DANA's bundled editorial assets so zero broken images appear.
+ * Resolves an image URL safely. Replaces empty, external stock, or legacy placeholder paths
+ * with DANA's verified assets while preserving authentic /assets/aistudio/ DANA uploads.
  */
 export function resolveArtistImage(url?: string | null, fallbackIndex = 0): string {
-  if (
-    !url ||
-    url.includes('unsplash.com') ||
-    url.includes('picsum.photos') ||
-    url.includes('placeholder.com') ||
-    url.includes('/assets/aistudio/') ||
-    url.includes('anthony_beastmode') ||
-    url.includes('abm_header')
-  ) {
+  if (!url || LEGACY_BLOCKED_MARKERS.some((marker) => url.includes(marker))) {
     return FALLBACK_CYCLE[Math.abs(fallbackIndex) % FALLBACK_CYCLE.length];
   }
   return url;

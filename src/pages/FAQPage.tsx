@@ -8,15 +8,15 @@ export const FAQPage: React.FC = () => {
   const faqs = [
     {
       q: 'Is joining the DANA Diary Club free?',
-      a: 'Yes. Joining the official Diary Club on officialdanamusic.online is completely free. Members receive Swiss & German city presale alerts, early notice on Mouthwatering Records marbled vinyl pressings, and direct management desk support.',
+      a: 'Yes. Joining the official Diary Club on officialdanamusic.online is completely free. Members receive Swiss & German city presale alerts, early notice on Mouthwatering Records marbled vinyl pressings, order/ticket tracking, and direct management desk chat support.',
     },
     {
-      q: 'Where can I buy verified tickets for Adelboden Live (March 2027) and club dates?',
-      a: 'Every show listed on our Tour page links directly to the official local venue box office or festival partner (such as Adelboden Live, Exil Zurich, Le Singe Biel/Bienne, and Privatclub Berlin). We never endorse secondary scalper markups.',
+      q: 'Where can I reserve verified tickets for Mühle Hunziken (30.04.2027), Adelboden Live, and club dates?',
+      a: 'Every show listed on our Tour page submits directly into the officialdanamusic.online Management Console. Requests are confirmed directly by our ticketing desk with e-passes and official verification receipts.',
     },
     {
-      q: 'Where can I order the Teary-Eyed marbled orange/red vinyl?',
-      a: 'Physical 180g vinyl editions of Teary-Eyed (2024) and Future Daughters (2022) are issued through Bern-based indie label Mouthwatering Records. Visit our Merch page for direct links and stock availability.',
+      q: 'Where can I pre-order «Like A Girl» or order the Teary-Eyed marbled vinyl?',
+      a: 'Pre-orders for «Like A Girl» (Colored Vinyl/CD) and physical editions of Teary-Eyed and Future Daughters are submitted directly through our Merch Store page on officialdanamusic.online and tracked inside your Diary Hub.',
     },
     {
       q: 'Which songs did DANA write for other artists or films?',

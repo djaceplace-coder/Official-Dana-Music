@@ -15,6 +15,7 @@ import {
   Settings,
   Shield,
   ShoppingBag,
+  Ticket,
   Users,
   X,
 } from 'lucide-react';
@@ -32,6 +33,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ navigateAdmin })
     cities,
     copyItems,
     inquiries,
+    orders,
     members,
     merchItems,
     isLiveConnected,
@@ -55,6 +57,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ navigateAdmin })
   const upcomingShows = shows.filter((s) => s.status !== 'past');
   const pendingApprovals = copyItems.filter((c) => c.status === 'pending');
   const newInquiries = inquiries.filter((i) => i.status === 'new');
+  const pendingOrders = orders.filter(
+    (o) => o.status === 'pending_review' || o.status === 'awaiting_payment'
+  );
   const activeMembers = members.filter((m) => m.status === 'active');
 
   const handleSyncCatalog = async () => {
@@ -122,10 +127,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ navigateAdmin })
       </div>
 
       {/* KPI Tiles */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-6 gap-4">
+        <div
+          onClick={() => navigateAdmin('orders')}
+          className="p-5 rounded-xl border border-amber-500/40 bg-[#14161D] hover:border-amber-500 cursor-pointer transition-colors space-y-2"
+        >
+          <div className="flex justify-between items-center text-amber-400">
+            <span className="text-xs font-bold uppercase">Orders &amp; Tix</span>
+            <Ticket className="w-4 h-4" />
+          </div>
+          <div className="text-3xl font-black text-white font-mono">{orders.length}</div>
+          <span className="text-[11px] text-amber-300 font-mono">{pendingOrders.length} pending</span>
+        </div>
+
         <div
           onClick={() => navigateAdmin('members')}
-          className="p-5 rounded-xl border border-amber-500/40 bg-[#14161D] hover:border-amber-500 cursor-pointer transition-colors space-y-2"
+          className="p-5 rounded-xl border border-[#2A2E3D] bg-[#14161D] hover:border-amber-500 cursor-pointer transition-colors space-y-2"
         >
           <div className="flex justify-between items-center text-amber-400">
             <span className="text-xs font-bold uppercase">Diary Club</span>
@@ -191,10 +208,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ navigateAdmin })
         </h2>
         <div className="flex flex-wrap gap-3">
           <button
-            onClick={() => navigateAdmin('members')}
+            onClick={() => navigateAdmin('orders')}
             className="px-4 py-2 text-xs font-bold rounded-md bg-amber-500 text-black hover:bg-amber-400 transition-colors flex items-center space-x-1.5 shadow-sm"
           >
-            <Users className="w-4 h-4" />
+            <Ticket className="w-4 h-4" />
+            <span>Orders &amp; Tickets ({pendingOrders.length} pending)</span>
+          </button>
+          <button
+            onClick={() => navigateAdmin('members')}
+            className="px-4 py-2 text-xs font-semibold rounded-md border border-[#2A2E3D] bg-[#1F222E] text-white hover:border-amber-500 transition-colors flex items-center space-x-1.5"
+          >
+            <Users className="w-4 h-4 text-amber-400" />
             <span>Manage Diary Club Accounts</span>
           </button>
           <button
@@ -357,6 +381,52 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ navigateAdmin })
             </div>
           </form>
         )}
+      </div>
+
+      {/* Recent Orders & Ticket Requests */}
+      <div className="p-6 rounded-xl border border-[#2A2E3D] bg-[#14161D] space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center space-x-2 text-xs font-bold uppercase tracking-wider text-amber-400">
+            <Ticket className="w-4 h-4" />
+            <span>Recent Orders &amp; Ticket Requests</span>
+          </div>
+          <button
+            onClick={() => navigateAdmin('orders')}
+            className="text-xs font-mono text-amber-400 hover:underline"
+          >
+            Open Queue ({orders.length}) &rarr;
+          </button>
+        </div>
+
+        <div className="divide-y divide-[#2A2E3D] rounded-lg border border-[#2A2E3D] bg-[#0B0C10] overflow-hidden">
+          {orders.length > 0 ? (
+            orders.slice(0, 5).map((order) => (
+              <div
+                key={order.id}
+                onClick={() => navigateAdmin('orders')}
+                className="p-3.5 flex items-center justify-between gap-4 text-xs hover:bg-[#14161D] cursor-pointer transition-colors"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono font-bold text-amber-400">{order.referenceCode}</span>
+                    <span className="font-bold text-white truncate">{order.itemTitle}</span>
+                  </div>
+                  <div className="text-[11px] text-gray-400 mt-0.5 truncate">
+                    {order.customerName} ({order.customerEmail}) &bull; x{order.quantity}
+                    {order.priceLabel ? ` · ${order.priceLabel}` : ''}
+                  </div>
+                </div>
+                <span className="px-2 py-0.5 rounded text-[10px] font-mono uppercase bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">
+                  {order.status.replace('_', ' ')}
+                </span>
+              </div>
+            ))
+          ) : (
+            <div className="p-5 text-center text-xs text-gray-500">
+              No direct ticket, vinyl, or merch requests yet. All storefront requests route here.
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Latest Members */}

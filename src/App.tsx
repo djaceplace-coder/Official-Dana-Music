@@ -4,6 +4,7 @@ import { DatabaseProvider, useDatabase } from './context/DatabaseContext';
 import { Header } from './components/common/Header';
 import { Footer } from './components/common/Footer';
 import { CookieConsent } from './components/common/CookieConsent';
+import { OrderRequestModal } from './components/orders/OrderRequestModal';
 import {
   BackToTopButton,
   ScrollProgressBar,
@@ -37,6 +38,7 @@ import { AccountPage } from './pages/AccountPage';
 import { AdminLayout } from './pages/admin/AdminLayout';
 import { AdminLoginPage } from './pages/admin/AdminLoginPage';
 import { AdminDashboard } from './pages/admin/AdminDashboard';
+import { AdminOrdersPage } from './pages/admin/AdminOrdersPage';
 import { AdminMembersPage } from './pages/admin/AdminMembersPage';
 import { AdminReleasesPage } from './pages/admin/AdminReleasesPage';
 import { AdminShowsPage } from './pages/admin/AdminShowsPage';
@@ -52,6 +54,7 @@ import { Release, Show, NewsPost } from './types/database';
 
 const VALID_ADMIN_SUBROUTES = new Set([
   'overview',
+  'orders',
   'members',
   'tours',
   'releases',
@@ -178,6 +181,7 @@ function AppContent() {
         onExitToSite={() => navigate('/')}
       >
         {adminSubroute === 'overview' && <AdminDashboard navigateAdmin={navigateAdmin} />}
+        {adminSubroute === 'orders' && <AdminOrdersPage navigateAdmin={navigateAdmin} />}
         {adminSubroute === 'members' && <AdminMembersPage />}
         {adminSubroute === 'releases' && <AdminReleasesPage />}
         {adminSubroute === 'tours' && <AdminShowsPage />}
@@ -221,6 +225,7 @@ function AppContent() {
       <Footer navigate={navigate} />
       <BackToTopButton />
       <CookieConsent />
+      <OrderRequestModal navigate={navigate} />
     </div>
   );
 

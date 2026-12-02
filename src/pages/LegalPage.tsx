@@ -36,8 +36,8 @@ export const LegalPage: React.FC<LegalPageProps> = ({ pageType, onBack }) => {
           body: 'officialdanamusic.online is the official fan platform, discography archive, and tour information hub for Swiss singer-songwriter DANA (Dana Burkhard).',
         },
         {
-          heading: '2. External Ticketing & Merch Stores',
-          body: 'Concert tickets and Mouthwatering Records physical vinyl orders are fulfilled through verified venue box offices and label storefronts. Purchase terms are governed by the respective official vendor.',
+          heading: '2. Direct Ticketing & Merch Fulfillment',
+          body: 'Concert ticket reservations, «Like A Girl» physical pre-orders, VIP experiences, and official merch requests are processed directly via officialdanamusic.online Management Console.',
         },
         {
           heading: '3. Intellectual Property',
