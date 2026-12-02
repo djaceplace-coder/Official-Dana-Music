@@ -1,0 +1,377 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Core Security Primitives
+    // ---------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Zero-Trust Admin Verification:
+    // 1. Verified owner email (requires email_verified == true to block email spoofing)
+    // 2. Explicit server/owner-managed /admins/{uid} document
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email == 'adereraadenike@gmail.com' && request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isRequiredString(data, key, minLen, maxLen) {
+      return (key in data) && data[key] is string && data[key].size() >= minLen && data[key].size() <= maxLen;
+    }
+
+    // ---------------------------------------------------------
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    // ---------------------------------------------------------
+    function isValidMemberCreate(data, memberId) {
+      return data.keys().hasAll(['uid', 'displayName', 'status']) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'role', 'cityId', 'segments',
+          'confirmed18Plus', 'confirmed18PlusAt', 'language',
+          'notificationPrefs', 'status', 'lastLoginAt', 'createdAt'
+        ]) &&
+        data.uid == memberId &&
+        data.uid == request.auth.uid &&
+        isRequiredString(data, 'displayName', 1, 100) &&
+        isOptionalString(data, 'email', 150) &&
+        (!('role' in data) || data.role == 'member') &&
+        data.status == 'active' &&
+        isOptionalString(data, 'cityId', 100) &&
+        (!('segments' in data) || (data.segments is list && data.segments.size() <= 10)) &&
+        (!('confirmed18Plus' in data) || data.confirmed18Plus is bool) &&
+        isOptionalString(data, 'confirmed18PlusAt', 50) &&
+        isOptionalString(data, 'language', 10) &&
+        (!('notificationPrefs' in data) || data.notificationPrefs is map) &&
+        isOptionalString(data, 'lastLoginAt', 50) &&
+        isOptionalString(data, 'createdAt', 50);
+    }
+
+    function isValidMemberSelfUpdate(data, prev, memberId) {
+      return data.uid == prev.uid &&
+        data.uid == memberId &&
+        data.status == prev.status &&
+        (!('role' in prev) || data.role == prev.role) &&
+        isRequiredString(data, 'displayName', 1, 100) &&
+        isOptionalString(data, 'cityId', 100) &&
+        (!('segments' in data) || (data.segments is list && data.segments.size() <= 10)) &&
+        (!('confirmed18Plus' in data) || data.confirmed18Plus is bool) &&
+        isOptionalString(data, 'confirmed18PlusAt', 50) &&
+        isOptionalString(data, 'language', 10) &&
+        (!('notificationPrefs' in data) || data.notificationPrefs is map) &&
+        isOptionalString(data, 'lastLoginAt', 50);
+    }
+
+    function isValidConversationCreate(data) {
+      return data.keys().hasAll(['memberUid', 'subject', 'status']) &&
+        data.keys().hasOnly([
+          'memberUid', 'memberName', 'memberEmail', 'subject', 'status',
+          'requestedByMember', 'cityId', 'segmentSnapshot',
+          'lastMessage', 'lastMessageAt', 'createdAt'
+        ]) &&
+        data.memberUid == request.auth.uid &&
+        isOptionalString(data, 'memberName', 100) &&
+        isOptionalString(data, 'memberEmail', 150) &&
+        isRequiredString(data, 'subject', 1, 200) &&
+        data.status == 'open' &&
+        (!('requestedByMember' in data) || data.requestedByMember is bool) &&
+        isOptionalString(data, 'cityId', 100) &&
+        (!('segmentSnapshot' in data) || (data.segmentSnapshot is list && data.segmentSnapshot.size() <= 10)) &&
+        isOptionalString(data, 'lastMessage', 1000) &&
+        isOptionalString(data, 'lastMessageAt', 50) &&
+        isOptionalString(data, 'createdAt', 50);
+    }
+
+    function isValidConversationMemberUpdate(data, prev) {
+      return data.memberUid == prev.memberUid &&
+        data.memberUid == request.auth.uid &&
+        isOptionalString(data, 'lastMessage', 1000) &&
+        isOptionalString(data, 'lastMessageAt', 50) &&
+        data.status in ['open', 'waiting'];
+    }
+
+    function isValidMemberMessage(data) {
+      return data.keys().hasAll(['senderUid', 'senderRole', 'body', 'createdAt']) &&
+        data.keys().hasOnly(['senderUid', 'senderRole', 'senderName', 'body', 'createdAt', 'mediaAttachment']) &&
+        data.senderUid == request.auth.uid &&
+        data.senderRole == 'member' &&
+        isOptionalString(data, 'senderName', 120) &&
+        isRequiredString(data, 'body', 1, 4000) &&
+        isRequiredString(data, 'createdAt', 1, 50) &&
+        (!('mediaAttachment' in data) || (
+          data.mediaAttachment is map &&
+          data.mediaAttachment.keys().hasOnly(['url', 'name', 'mimeType']) &&
+          isRequiredString(data.mediaAttachment, 'url', 1, 900000) &&
+          isRequiredString(data.mediaAttachment, 'name', 1, 200) &&
+          isRequiredString(data.mediaAttachment, 'mimeType', 1, 80)
+        ));
+    }
+
+    function isConversationOwner(convId) {
+      return get(/databases/$(database)/documents/conversations/$(convId)).data.memberUid == request.auth.uid;
+    }
+
+    function isValidInquiry(data) {
+      return data.keys().hasAll(['category', 'name', 'email', 'message', 'status', 'createdAt']) &&
+        data.keys().hasOnly([
+          'category', 'name', 'email', 'city', 'message',
+          'outlet', 'deadline', 'proposedDate', 'capacity',
+          'status', 'createdAt'
+        ]) &&
+        data.category in ['fans', 'press', 'booking'] &&
+        isRequiredString(data, 'name', 1, 100) &&
+        isRequiredString(data, 'email', 3, 150) &&
+        isOptionalString(data, 'city', 100) &&
+        isRequiredString(data, 'message', 1, 3000) &&
+        isOptionalString(data, 'outlet', 150) &&
+        isOptionalString(data, 'deadline', 50) &&
+        isOptionalString(data, 'proposedDate', 50) &&
+        isOptionalString(data, 'capacity', 50) &&
+        data.status == 'new' &&
+        isRequiredString(data, 'createdAt', 1, 50);
+    }
+
+    function isValidTicketClick(data) {
+      return data.keys().hasAll(['showId', 'cityId', 'timestamp']) &&
+        data.keys().hasOnly(['showId', 'cityId', 'timestamp']) &&
+        isRequiredString(data, 'showId', 1, 128) &&
+        isRequiredString(data, 'cityId', 1, 128) &&
+        isRequiredString(data, 'timestamp', 1, 50);
+    }
+
+    function isValidOfferClick(data) {
+      return data.keys().hasAll(['offerId', 'timestamp']) &&
+        data.keys().hasOnly(['offerId', 'timestamp']) &&
+        isRequiredString(data, 'offerId', 1, 128) &&
+        isRequiredString(data, 'timestamp', 1, 50);
+    }
+
+    // ---------------------------------------------------------
+    // Public Catalog Collections (Read: Everyone, Write: Admin)
+    // ---------------------------------------------------------
+    match /test/{id} {
+      allow get: if isValidId(id);
+      allow list, write: if false;
+    }
+
+    match /artist_profile/{profileId} {
+      allow get: if isValidId(profileId);
+      allow list: if true;
+      allow create, update, delete: if isValidId(profileId) && isAdmin();
+    }
+
+    match /site_settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if true;
+      allow create, update, delete: if isValidId(settingId) && isAdmin();
+    }
+
+    match /releases/{releaseId} {
+      allow get: if isValidId(releaseId);
+      allow list: if true;
+      allow create, update, delete: if isValidId(releaseId) && isAdmin();
+    }
+
+    match /tracks/{trackId} {
+      allow get: if isValidId(trackId);
+      allow list: if true;
+      allow create, update, delete: if isValidId(trackId) && isAdmin();
+    }
+
+    match /cities/{cityId} {
+      allow get: if isValidId(cityId);
+      allow list: if true;
+      allow create, update, delete: if isValidId(cityId) && isAdmin();
+    }
+
+    match /venues/{venueId} {
+      allow get: if isValidId(venueId);
+      allow list: if true;
+      allow create, update, delete: if isValidId(venueId) && isAdmin();
+    }
+
+    match /shows/{showId} {
+      allow get: if isValidId(showId);
+      allow list: if true;
+      allow create, update, delete: if isValidId(showId) && isAdmin();
+    }
+
+    match /offers/{offerId} {
+      allow get: if isValidId(offerId);
+      allow list: if true;
+      allow create, update, delete: if isValidId(offerId) && isAdmin();
+    }
+
+    match /news_posts/{postId} {
+      allow get: if isValidId(postId);
+      allow list: if true;
+      allow create, update, delete: if isValidId(postId) && isAdmin();
+    }
+
+    match /copy_items/{copyId} {
+      allow get: if isValidId(copyId);
+      allow list: if true;
+      allow create, update, delete: if isValidId(copyId) && isAdmin();
+    }
+
+    match /merch_items/{merchId} {
+      allow get: if isValidId(merchId);
+      allow list: if true;
+      allow create, update, delete: if isValidId(merchId) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Admin Registry
+    // ---------------------------------------------------------
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if isValidId(adminUid) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Diary Club Members (PII Strictly Isolated)
+    // ---------------------------------------------------------
+    match /members/{memberId} {
+      allow get: if isValidId(memberId) && (isOwner(memberId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(memberId) && isSignedIn() && (
+        isAdmin() ||
+        (isOwner(memberId) && isValidMemberCreate(incoming(), memberId))
+      );
+      allow update: if isValidId(memberId) && isSignedIn() && (
+        isAdmin() ||
+        (
+          isOwner(memberId) &&
+          isValidMemberSelfUpdate(incoming(), existing(), memberId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'cityId', 'segments', 'confirmed18Plus',
+            'confirmed18PlusAt', 'language', 'notificationPrefs', 'lastLoginAt'
+          ])
+        )
+      );
+      allow delete: if isValidId(memberId) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Conversations & Sub-collection Messages (Master Gate)
+    // ---------------------------------------------------------
+    match /conversations/{convId} {
+      allow get: if isValidId(convId) && isSignedIn() && (
+        isAdmin() || existing().memberUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() || resource.data.memberUid == request.auth.uid
+      );
+      allow create: if isValidId(convId) && isSignedIn() && (
+        isAdmin() || isValidConversationCreate(incoming())
+      );
+      allow update: if isValidId(convId) && isSignedIn() && (
+        isAdmin() ||
+        (
+          isValidConversationMemberUpdate(incoming(), existing()) &&
+          existing().status != 'closed' &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastMessageAt', 'status'])
+        )
+      );
+      allow delete: if isValidId(convId) && isAdmin();
+
+      match /messages/{msgId} {
+        allow get: if isValidId(convId) && isValidId(msgId) && isSignedIn() && (
+          isAdmin() || isConversationOwner(convId)
+        );
+        allow list: if isValidId(convId) && isSignedIn() && (
+          isAdmin() || isConversationOwner(convId)
+        );
+        allow create: if isValidId(convId) && isValidId(msgId) && isSignedIn() && (
+          isAdmin() || (isValidMemberMessage(incoming()) && isConversationOwner(convId))
+        );
+        allow update, delete: if isValidId(convId) && isValidId(msgId) && isAdmin();
+      }
+    }
+
+    // ---------------------------------------------------------
+    // Member Notifications (Query Enforcer)
+    // ---------------------------------------------------------
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId) && isSignedIn() && (
+        isAdmin() || existing().uid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() || resource.data.uid == request.auth.uid
+      );
+      allow create: if isValidId(notifId) && isAdmin();
+      allow update: if isValidId(notifId) && isSignedIn() && (
+        isAdmin() ||
+        (
+          existing().uid == request.auth.uid &&
+          incoming().uid == existing().uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['readAt']) &&
+          isRequiredString(incoming(), 'readAt', 1, 50)
+        )
+      );
+      allow delete: if isValidId(notifId) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Public Contact, Press & Booking Inquiries
+    // ---------------------------------------------------------
+    match /inquiries/{inquiryId} {
+      allow create: if isValidId(inquiryId) && isValidInquiry(incoming());
+      allow get, list: if isAdmin();
+      allow update, delete: if isValidId(inquiryId) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Analytics Click Counters (Write-Only Public Telemetry)
+    // ---------------------------------------------------------
+    match /ticket_clicks/{clickId} {
+      allow create: if isValidId(clickId) && isValidTicketClick(incoming());
+      allow get, list: if isAdmin();
+      allow update, delete: if isValidId(clickId) && isAdmin();
+    }
+
+    match /offer_clicks/{clickId} {
+      allow create: if isValidId(clickId) && isValidOfferClick(incoming());
+      allow get, list: if isAdmin();
+      allow update, delete: if isValidId(clickId) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Immutable Administrative Audit Trail
+    // ---------------------------------------------------------
+    match /audit_log/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isAdmin();
+      allow update, delete: if false;
+    }
+  }
+}

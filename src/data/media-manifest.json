@@ -1,0 +1,57 @@
+[
+  {
+    "slot_id": "home-hero-banner",
+    "page": "/",
+    "purpose": "Home hero editorial 35mm portrait in sunlit Biel/Bienne room",
+    "required_ratios": ["16:9"],
+    "alt_text": "DANA seated by sunlit Biel/Bienne studio window with acoustic guitar",
+    "credit": "Mouthwatering Records / officialdanamusic.online",
+    "rights_status": "owned",
+    "asset_path": "src/assets/images/dana_hero_editorial_1796170821020.jpg",
+    "placeholder_label": "Official DANA Hero Editorial (16:9)"
+  },
+  {
+    "slot_id": "release-teary-eyed-cover",
+    "page": "/music/teary-eyed",
+    "purpose": "Teary-Eyed album and marbled vinyl visual identity",
+    "required_ratios": ["1:1"],
+    "alt_text": "Teary-Eyed marbled burnt-orange and crimson 12-inch vinyl edition",
+    "credit": "Mouthwatering Records",
+    "rights_status": "owned",
+    "asset_path": "src/assets/images/dana_teary_eyed_vinyl_1796170820815.jpg",
+    "placeholder_label": "Teary-Eyed Album Visual (1:1)"
+  },
+  {
+    "slot_id": "tour-live-stage-swiss",
+    "page": "/tour",
+    "purpose": "Swiss club and festival live performance atmosphere",
+    "required_ratios": ["4:3"],
+    "alt_text": "DANA performing live with acoustic guitar in an intimate Swiss club",
+    "credit": "Official Tour Documentary",
+    "rights_status": "owned",
+    "asset_path": "src/assets/images/dana_live_stage_swiss_1796170820048.jpg",
+    "placeholder_label": "Swiss Club Live Performance (4:3)"
+  },
+  {
+    "slot_id": "fanclub-bedroom-demo",
+    "page": "/fan-club",
+    "purpose": "Diary Club candid songwriting and bedroom demo visual",
+    "required_ratios": ["4:3"],
+    "alt_text": "DANA writing lyrics on bedroom floor beside upright piano and guitar",
+    "credit": "Official Artist Archive",
+    "rights_status": "owned",
+    "asset_path": "src/assets/images/dana_bedroom_demo_session_1796170821434.jpg",
+    "placeholder_label": "Bedroom Demo Session (4:3)"
+  },
+  {
+    "slot_id": "artist-bio-press-portrait",
+    "page": "/about",
+    "purpose": "Official vertical press portrait for biography and EPK",
+    "required_ratios": ["3:4"],
+    "alt_text": "DANA vertical studio press portrait in Zurich",
+    "credit": "Official Press Vault",
+    "rights_status": "owned",
+    "asset_path": "src/assets/images/dana_future_daughters_press_1796170821490.jpg",
+    "placeholder_label": "Official Press Portrait (3:4)"
+  }
+]

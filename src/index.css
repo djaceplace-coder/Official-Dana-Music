@@ -1,0 +1,353 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Fraunces', Georgia, serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+    /* Default 35mm Darkroom Charcoal Canvas (warm espresso ink, 60-30-10 discipline) */
+    --bg-primary: #0c0a09;
+    --bg-secondary: #151210;
+    --bg-elevated: #1f1a17;
+    --bg-glass: rgba(21, 18, 16, 0.82);
+    --border-subtle: rgba(248, 240, 232, 0.09);
+    --border-strong: rgba(248, 240, 232, 0.18);
+    --text-primary: #f7f3ec;
+    --text-secondary: #c5bbb0;
+    --text-muted: #8c8277;
+
+    /* Default Accent: Teary-Eyed Marbled Burnt-Orange / Cinnabar */
+    --accent: #e05a33;
+    --accent-hover: #ee6f49;
+    --accent-soft: rgba(224, 90, 51, 0.15);
+    --accent-glow: rgba(224, 90, 51, 0.28);
+    --accent-contrast: #fffaf5;
+    --accent-secondary: #d99b43;
+
+    /* Pointer tracking variables */
+    --mx: 50vw;
+    --my: 25vh;
+  }
+
+  /* Warm Gallery Paper (Adaptive Light Mode) */
+  .light-theme {
+    --bg-primary: #f7f4ee;
+    --bg-secondary: #ffffff;
+    --bg-elevated: #eee8dd;
+    --bg-glass: rgba(247, 244, 238, 0.88);
+    --border-subtle: rgba(28, 22, 18, 0.1);
+    --border-strong: rgba(28, 22, 18, 0.2);
+    --text-primary: #1c1714;
+    --text-secondary: #51473f;
+    --text-muted: #7a6f65;
+
+    --accent: #c2410c;
+    --accent-hover: #9a3412;
+    --accent-soft: rgba(194, 65, 12, 0.11);
+    --accent-glow: rgba(194, 65, 12, 0.2);
+    --accent-contrast: #ffffff;
+    --accent-secondary: #b45309;
+  }
+
+  /* Adaptive Atmosphere Preset: Montreux Jazz Crimson */
+  [data-atmosphere="montreux"] {
+    --accent: #d9465f;
+    --accent-hover: #e75c74;
+    --accent-soft: rgba(217, 70, 95, 0.15);
+    --accent-glow: rgba(217, 70, 95, 0.28);
+    --accent-contrast: #ffffff;
+  }
+
+  .light-theme[data-atmosphere="montreux"] {
+    --accent: #b82942;
+    --accent-hover: #961e34;
+    --accent-soft: rgba(184, 41, 66, 0.11);
+    --accent-glow: rgba(184, 41, 66, 0.2);
+    --accent-contrast: #ffffff;
+  }
+
+  /* Adaptive Atmosphere Preset: Biel Golden Hour Amber */
+  [data-atmosphere="biel"] {
+    --accent: #e09f3e;
+    --accent-hover: #ebb259;
+    --accent-soft: rgba(224, 159, 62, 0.15);
+    --accent-glow: rgba(224, 159, 62, 0.28);
+    --accent-contrast: #120e0b;
+  }
+
+  .light-theme[data-atmosphere="biel"] {
+    --accent: #b4690e;
+    --accent-hover: #915208;
+    --accent-soft: rgba(180, 105, 14, 0.12);
+    --accent-glow: rgba(180, 105, 14, 0.2);
+    --accent-contrast: #ffffff;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+    background-color: var(--bg-primary);
+    color: var(--text-primary);
+  }
+
+  body {
+    background-color: var(--bg-primary);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    overflow-x: hidden;
+    transition: background-color 350ms cubic-bezier(0.16, 1, 0.3, 1), color 350ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .font-mono, .tabular-nums {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/* ============================================================================
+   DANA 35MM ANALOG & VINYL MOTION ENGINE
+   ============================================================================ */
+
+.fx-cursor-spotlight {
+  background: radial-gradient(
+    560px circle at var(--mx) var(--my),
+    var(--accent-soft),
+    transparent 62%
+  );
+  transition: opacity 250ms ease;
+}
+
+.fx-sheen {
+  position: relative;
+  overflow: hidden;
+}
+.fx-sheen::after {
+  content: "";
+  position: absolute;
+  inset: -40%;
+  background: linear-gradient(
+    115deg,
+    transparent 35%,
+    rgba(255, 250, 240, 0.12) 48%,
+    rgba(255, 250, 240, 0.03) 55%,
+    transparent 68%
+  );
+  transform: translateX(-120%) skewX(-18deg);
+  transition: transform 680ms cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+.fx-sheen:hover::after {
+  transform: translateX(120%) skewX(-18deg);
+}
+
+.fx-film-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.045'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+}
+
+@keyframes routeSettle {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.fx-route-enter {
+  animation: routeSettle 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.fx-vinyl-disc {
+  transition: transform 420ms cubic-bezier(0.16, 1, 0.3, 1), opacity 320ms ease;
+  transform: translateX(0) rotate(0deg);
+}
+.group:hover .fx-vinyl-disc {
+  transform: translateX(28%) rotate(90deg);
+}
+.fx-vinyl-grooves {
+  background: repeating-radial-gradient(
+    circle at center,
+    #23130f 0px,
+    #23130f 2px,
+    #4c1d12 3px,
+    #1c110e 4px
+  );
+}
+
+@keyframes eqPulse {
+  0%, 100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+.fx-eq-bar {
+  transform-origin: bottom;
+  animation: eqPulse 950ms ease-in-out infinite;
+}
+
+.fx-tape-strip {
+  background: linear-gradient(135deg, rgba(242, 233, 214, 0.85), rgba(212, 196, 168, 0.65));
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+  backdrop-filter: blur(2px);
+}
+
+@keyframes holoDrift {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+.fx-holo-foil {
+  background: linear-gradient(
+    125deg,
+    rgba(224, 90, 51, 0.18) 0%,
+    rgba(217, 70, 95, 0.14) 28%,
+    rgba(255, 248, 240, 0.18) 50%,
+    rgba(224, 159, 62, 0.18) 72%,
+    rgba(224, 90, 51, 0.2) 100%
+  );
+  background-size: 240% 240%;
+  animation: holoDrift 7s ease infinite;
+}
+
+@keyframes marqueeSlide {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+.fx-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: marqueeSlide 34s linear infinite;
+}
+.fx-marquee-track:hover {
+  animation-play-state: paused;
+}
+
+.fx-tactile {
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease,
+    box-shadow 180ms ease;
+}
+.fx-tactile:active {
+  transform: scale(0.97);
+}
+
+.fx-nav-link {
+  position: relative;
+}
+.fx-nav-link::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  height: 2px;
+  background-color: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.fx-nav-link:hover::after,
+.fx-nav-link[data-active="true"]::after {
+  transform: scaleX(1);
+}
+
+.fx-photo-grade {
+  filter: contrast(1.03) saturate(0.95);
+  transition: transform 520ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 420ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.group:hover .fx-photo-grade {
+  filter: contrast(1.06) saturate(1.06);
+  transform: scale(1.03);
+}
+
+@keyframes beaconRing {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+.fx-beacon-ring {
+  animation: beaconRing 2.1s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.fx-spotlight-card {
+  position: relative;
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 220ms ease,
+    box-shadow 260ms ease;
+}
+.fx-spotlight-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent);
+  box-shadow: 0 14px 36px -18px var(--accent-glow);
+}
+
+@keyframes waveDrift {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+.fx-wave-divider::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 35%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  animation: waveDrift 5.5s linear infinite;
+}
+
+.fx-reduced *,
+.fx-reduced *::before,
+.fx-reduced *::after {
+  animation: none !important;
+}

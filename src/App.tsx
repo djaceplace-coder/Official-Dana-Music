@@ -1,0 +1,372 @@
+import React, { useState, useEffect } from 'react';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { DatabaseProvider, useDatabase } from './context/DatabaseContext';
+import { Header } from './components/common/Header';
+import { Footer } from './components/common/Footer';
+import { CookieConsent } from './components/common/CookieConsent';
+import {
+  BackToTopButton,
+  ScrollProgressBar,
+  StageAtmosphereLayer,
+} from './components/fx/ImmersiveEffects';
+
+// Pages
+import { HomePage } from './pages/HomePage';
+import { MusicPage } from './pages/MusicPage';
+import { ReleaseDetailPage } from './pages/ReleaseDetailPage';
+import { ListenHubPage } from './pages/ListenHubPage';
+import { TourPage } from './pages/TourPage';
+import { CityPage } from './pages/CityPage';
+import { ShowDetailPage } from './pages/ShowDetailPage';
+import { TourArchivePage } from './pages/TourArchivePage';
+import { AboutPage } from './pages/AboutPage';
+import { MediaHubPage } from './pages/MediaHubPage';
+import { PressKitPage } from './pages/PressKitPage';
+import { MerchPage } from './pages/MerchPage';
+import { NewsPage } from './pages/NewsPage';
+import { NewsDetailPage } from './pages/NewsDetailPage';
+import { FAQPage } from './pages/FAQPage';
+import { ContactPage } from './pages/ContactPage';
+import { LegalPage } from './pages/LegalPage';
+import { FanClubOverviewPage } from './pages/FanClubOverviewPage';
+import { SignUpPage } from './pages/SignUpPage';
+import { SignInPage } from './pages/SignInPage';
+import { AccountPage } from './pages/AccountPage';
+
+// Admin Subviews
+import { AdminLayout } from './pages/admin/AdminLayout';
+import { AdminLoginPage } from './pages/admin/AdminLoginPage';
+import { AdminDashboard } from './pages/admin/AdminDashboard';
+import { AdminMembersPage } from './pages/admin/AdminMembersPage';
+import { AdminReleasesPage } from './pages/admin/AdminReleasesPage';
+import { AdminShowsPage } from './pages/admin/AdminShowsPage';
+import { AdminMerchNewsPage } from './pages/admin/AdminMerchNewsPage';
+import { AdminCitiesPage } from './pages/admin/AdminCitiesPage';
+import { AdminCopyApprovalPage } from './pages/admin/AdminCopyApprovalPage';
+import { AdminOffersPage } from './pages/admin/AdminOffersPage';
+import { AdminInboxPage } from './pages/admin/AdminInboxPage';
+import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
+import { AdminAuditPage } from './pages/admin/AdminAuditPage';
+
+import { Release, Show, NewsPost } from './types/database';
+
+const VALID_ADMIN_SUBROUTES = new Set([
+  'overview',
+  'members',
+  'tours',
+  'releases',
+  'merch-news',
+  'cities',
+  'copy',
+  'offers',
+  'inbox',
+  'settings',
+  'audit',
+]);
+
+function normalizePath(path: string): string {
+  if (!path || path === '/') return '/';
+  const cleaned = path.split('?')[0].split('#')[0];
+  return cleaned.length > 1 && cleaned.endsWith('/') ? cleaned.slice(0, -1) : cleaned;
+}
+
+function AppContent() {
+  const { isAdmin, atmosphere } = useAuth();
+  const { releases, shows, cities, newsPosts, siteSettings } = useDatabase();
+
+  const [currentRoute, setCurrentRoute] = useState<string>(() =>
+    normalizePath(window.location.pathname || '/')
+  );
+  const [selectedRelease, setSelectedRelease] = useState<Release | null>(null);
+  const [selectedShow, setSelectedShow] = useState<Show | null>(null);
+  const [selectedNewsPost, setSelectedNewsPost] = useState<NewsPost | null>(null);
+  const [adminSubroute, setAdminSubroute] = useState<string>(() => {
+    const seg = normalizePath(window.location.pathname || '/').replace(/^\/admin\/?/, '');
+    return VALID_ADMIN_SUBROUTES.has(seg) ? seg : 'overview';
+  });
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const next = normalizePath(window.location.pathname || '/');
+      setCurrentRoute(next);
+      if (next.startsWith('/admin/')) {
+        const sub = next.replace(/^\/admin\//, '');
+        if (VALID_ADMIN_SUBROUTES.has(sub)) {
+          setAdminSubroute(sub);
+        }
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  // Adaptive color mood per route: Vinyl (default), Montreux Jazz (tour), Biel Golden Hour (Diary Club)
+  useEffect(() => {
+    let resolved: 'vinyl' | 'biel' | 'montreux' = 'vinyl';
+    if (atmosphere === 'adaptive') {
+      if (currentRoute.startsWith('/tour')) {
+        resolved = 'montreux';
+      } else if (
+        currentRoute.startsWith('/fan-club') ||
+        currentRoute.startsWith('/account') ||
+        currentRoute.startsWith('/signup')
+      ) {
+        resolved = 'biel';
+      } else {
+        resolved = 'vinyl';
+      }
+    } else {
+      resolved = atmosphere;
+    }
+
+    if (resolved === 'vinyl') {
+      document.documentElement.removeAttribute('data-atmosphere');
+    } else {
+      document.documentElement.setAttribute('data-atmosphere', resolved);
+    }
+  }, [atmosphere, currentRoute]);
+
+  const navigate = (route: string) => {
+    const normalized = normalizePath(route);
+    window.history.pushState({}, '', normalized);
+    setCurrentRoute(normalized);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const navigateAdmin = (sub: string) => {
+    setAdminSubroute(sub);
+    const targetPath = sub === 'overview' ? '/admin' : `/admin/${sub}`;
+    if (normalizePath(window.location.pathname) !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+      setCurrentRoute(targetPath);
+    }
+  };
+
+  const handleSelectRelease = (release: Release) => {
+    setSelectedRelease(release);
+    navigate(`/music/${release.slug}`);
+  };
+
+  const handleSelectShow = (show: Show) => {
+    setSelectedShow(show);
+    const city = cities.find((c) => c.id === show.cityId);
+    navigate(`/tour/${city?.slug || 'date'}/${show.id}`);
+  };
+
+  const handleSelectNewsPost = (post: NewsPost) => {
+    setSelectedNewsPost(post);
+    navigate(`/news/${post.slug}`);
+  };
+
+  // Admin Portal Routing
+  if (currentRoute === '/admin' || currentRoute.startsWith('/admin/')) {
+    if (!isAdmin) {
+      return (
+        <AdminLoginPage
+          onSuccess={() => {
+            navigate('/admin');
+          }}
+          onReturnToSite={() => navigate('/')}
+        />
+      );
+    }
+
+    return (
+      <AdminLayout
+        currentSubroute={adminSubroute}
+        navigateAdmin={navigateAdmin}
+        onExitToSite={() => navigate('/')}
+      >
+        {adminSubroute === 'overview' && <AdminDashboard navigateAdmin={navigateAdmin} />}
+        {adminSubroute === 'members' && <AdminMembersPage />}
+        {adminSubroute === 'releases' && <AdminReleasesPage />}
+        {adminSubroute === 'tours' && <AdminShowsPage />}
+        {adminSubroute === 'merch-news' && <AdminMerchNewsPage />}
+        {adminSubroute === 'cities' && <AdminCitiesPage />}
+        {adminSubroute === 'copy' && <AdminCopyApprovalPage />}
+        {adminSubroute === 'offers' && <AdminOffersPage />}
+        {adminSubroute === 'inbox' && <AdminInboxPage />}
+        {adminSubroute === 'settings' && <AdminSettingsPage />}
+        {adminSubroute === 'audit' && <AdminAuditPage />}
+      </AdminLayout>
+    );
+  }
+
+  // Maintenance mode check for non-admin public visitors
+  if (siteSettings.maintenanceMode && !isAdmin) {
+    return (
+      <div className="min-h-screen bg-[var(--bg-primary)] text-[var(--text-primary)] flex flex-col items-center justify-center p-6 text-center space-y-4">
+        <span className="text-xs font-mono uppercase tracking-widest text-[var(--accent)]">
+          Scheduled Update
+        </span>
+        <h1 className="font-display text-4xl font-semibold tracking-tight">DANA Official</h1>
+        <p className="text-sm text-[var(--text-secondary)] max-w-md">
+          We are currently refreshing tour routing and discography listings on officialdanamusic.online. Please check back shortly.
+        </p>
+      </div>
+    );
+  }
+
+  const renderPublicShell = (content: React.ReactNode) => (
+    <div className="min-h-screen flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] relative transition-colors">
+      <ScrollProgressBar />
+      <StageAtmosphereLayer />
+      <Header currentRoute={currentRoute} navigate={navigate} />
+      <main
+        key={currentRoute}
+        className="relative z-10 flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 w-full fx-route-enter"
+      >
+        {content}
+      </main>
+      <Footer navigate={navigate} />
+      <BackToTopButton />
+      <CookieConsent />
+    </div>
+  );
+
+  if (currentRoute === '/music/latest') {
+    const latest = releases[0];
+    if (latest) {
+      return renderPublicShell(
+        <ReleaseDetailPage
+          release={latest}
+          onBack={() => navigate('/music')}
+          onSelectRelease={handleSelectRelease}
+        />
+      );
+    }
+  }
+
+  if (
+    currentRoute.startsWith('/music/') &&
+    currentRoute !== '/music/listen' &&
+    currentRoute !== '/music/latest'
+  ) {
+    const slug = currentRoute.replace('/music/', '');
+    const found = releases.find((r) => r.slug === slug) || selectedRelease;
+    if (found) {
+      return renderPublicShell(
+        <ReleaseDetailPage
+          release={found}
+          onBack={() => navigate('/music')}
+          onSelectRelease={handleSelectRelease}
+        />
+      );
+    }
+  }
+
+  if (currentRoute.startsWith('/tour/') && currentRoute.split('/').length === 4) {
+    const [, , , showId] = currentRoute.split('/');
+    const foundShow = shows.find((s) => s.id === showId) || selectedShow;
+    if (foundShow) {
+      return renderPublicShell(
+        <ShowDetailPage
+          show={foundShow}
+          onBack={() => navigate('/tour')}
+          navigate={navigate}
+        />
+      );
+    }
+  }
+
+  if (
+    currentRoute.startsWith('/tour/') &&
+    currentRoute !== '/tour/archive' &&
+    currentRoute.split('/').length === 3
+  ) {
+    const slug = currentRoute.replace('/tour/', '');
+    const foundCity = cities.find((c) => c.slug === slug);
+    if (foundCity) {
+      return renderPublicShell(
+        <CityPage
+          city={foundCity}
+          navigate={navigate}
+          onSelectShow={handleSelectShow}
+        />
+      );
+    }
+  }
+
+  if (currentRoute.startsWith('/news/') && currentRoute !== '/news') {
+    const slug = currentRoute.replace('/news/', '');
+    const foundPost = newsPosts.find((p) => p.slug === slug) || selectedNewsPost;
+    if (foundPost) {
+      return renderPublicShell(
+        <NewsDetailPage
+          post={foundPost}
+          onBack={() => navigate('/news')}
+          onSelectPost={handleSelectNewsPost}
+        />
+      );
+    }
+  }
+
+  let pageNode: React.ReactNode = (
+    <HomePage
+      navigate={navigate}
+      onSelectRelease={handleSelectRelease}
+      onSelectShow={handleSelectShow}
+    />
+  );
+
+  if (currentRoute === '/music') {
+    pageNode = <MusicPage navigate={navigate} onSelectRelease={handleSelectRelease} />;
+  } else if (currentRoute === '/music/listen') {
+    pageNode = <ListenHubPage navigate={navigate} onSelectRelease={handleSelectRelease} />;
+  } else if (currentRoute === '/tour') {
+    pageNode = <TourPage navigate={navigate} onSelectShow={handleSelectShow} />;
+  } else if (currentRoute === '/tour/archive') {
+    pageNode = (
+      <TourArchivePage onBack={() => navigate('/tour')} onSelectShow={handleSelectShow} />
+    );
+  } else if (currentRoute === '/about') {
+    pageNode = <AboutPage />;
+  } else if (
+    currentRoute === '/media' ||
+    currentRoute === '/media/photos' ||
+    currentRoute === '/media/videos' ||
+    currentRoute === '/media/interviews'
+  ) {
+    pageNode = <MediaHubPage navigate={navigate} />;
+  } else if (currentRoute === '/media/press-kit') {
+    pageNode = <PressKitPage onBack={() => navigate('/media')} navigate={navigate} />;
+  } else if (currentRoute === '/merch') {
+    pageNode = <MerchPage navigate={navigate} />;
+  } else if (currentRoute === '/news') {
+    pageNode = <NewsPage onSelectPost={handleSelectNewsPost} />;
+  } else if (currentRoute === '/faq') {
+    pageNode = <FAQPage />;
+  } else if (currentRoute === '/contact') {
+    pageNode = <ContactPage />;
+  } else if (currentRoute === '/privacy') {
+    pageNode = <LegalPage pageType="privacy" onBack={() => navigate('/')} />;
+  } else if (currentRoute === '/terms') {
+    pageNode = <LegalPage pageType="terms" onBack={() => navigate('/')} />;
+  } else if (currentRoute === '/cookies') {
+    pageNode = <LegalPage pageType="cookies" onBack={() => navigate('/')} />;
+  } else if (currentRoute === '/accessibility') {
+    pageNode = <LegalPage pageType="accessibility" onBack={() => navigate('/')} />;
+  } else if (currentRoute === '/age-policy') {
+    pageNode = <LegalPage pageType="age-policy" onBack={() => navigate('/')} />;
+  } else if (currentRoute === '/fan-club') {
+    pageNode = <FanClubOverviewPage navigate={navigate} />;
+  } else if (currentRoute === '/signup') {
+    pageNode = <SignUpPage navigate={navigate} />;
+  } else if (currentRoute === '/signin') {
+    pageNode = <SignInPage navigate={navigate} />;
+  } else if (currentRoute === '/account') {
+    pageNode = <AccountPage navigate={navigate} />;
+  }
+
+  return renderPublicShell(pageNode);
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <DatabaseProvider>
+        <AppContent />
+      </DatabaseProvider>
+    </AuthProvider>
+  );
+}

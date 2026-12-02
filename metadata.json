@@ -1,0 +1,8 @@
+{
+  "name": "Singer Dana",
+  "description": "Official Fan Club, Tour Dates, Discography, and City Hubs for Singer dana",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

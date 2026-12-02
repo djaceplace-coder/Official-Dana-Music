@@ -1,0 +1,425 @@
+{
+  "entities": {
+    "ArtistProfile": {
+      "title": "ArtistProfile",
+      "description": "Official artist profile and verified biographical overview for DANA (Dana Burkhard)",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string", "maxLength": 100 },
+        "shortBio": { "type": "string", "maxLength": 500 },
+        "longBio": { "type": "string", "maxLength": 5000 },
+        "originSummary": { "type": "string", "maxLength": 500 },
+        "homeBase": { "type": "string", "maxLength": 100 },
+        "approvalStatus": { "type": "string", "enum": ["pending", "approved", "changes_requested"] },
+        "approvedAt": { "type": "string", "maxLength": 50 },
+        "approvedBy": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["displayName", "homeBase", "approvalStatus"]
+    },
+    "Release": {
+      "title": "Release",
+      "description": "Discography release (Album, EP, Single, Mixtape, Compilation)",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "maxLength": 100 },
+        "title": { "type": "string", "maxLength": 150 },
+        "type": { "type": "string", "enum": ["album", "ep", "single", "mixtape", "compilation"] },
+        "releaseDate": { "type": "string", "maxLength": 30 },
+        "status": { "type": "string", "enum": ["announced", "released", "archived"] },
+        "coverUrl": { "type": "string", "maxLength": 500 },
+        "coverMediaId": { "type": "string", "maxLength": 100 },
+        "explicit": { "type": "boolean" },
+        "cleanVersionUrl": { "type": "string", "maxLength": 500 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "credits": { "type": "array" },
+        "platformLinks": { "type": "object" },
+        "embedProvider": { "type": "string", "enum": ["spotify", "apple_music", "deezer", "youtube", "none"] },
+        "embedUrl": { "type": "string", "maxLength": 500 },
+        "featured": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "approvalStatus": { "type": "string", "enum": ["draft", "pending", "approved"] }
+      },
+      "required": ["slug", "title", "type", "releaseDate", "status", "explicit", "approvalStatus"]
+    },
+    "Track": {
+      "title": "Track",
+      "description": "Individual track belonging to a DANA release",
+      "type": "object",
+      "properties": {
+        "releaseId": { "type": "string", "maxLength": 100 },
+        "trackNumber": { "type": "number" },
+        "title": { "type": "string", "maxLength": 150 },
+        "durationSeconds": { "type": "number" },
+        "explicit": { "type": "boolean" },
+        "lyricsStatus": { "type": "string", "enum": ["not_shown", "licensed", "instrumental"] },
+        "licensedLyricsUrl": { "type": "string", "maxLength": 500 },
+        "platformLinks": { "type": "object" }
+      },
+      "required": ["releaseId", "trackNumber", "title", "explicit", "lyricsStatus"]
+    },
+    "City": {
+      "title": "City",
+      "description": "Swiss and European tour target city hub with priority tier",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "maxLength": 100 },
+        "name": { "type": "string", "maxLength": 100 },
+        "state": { "type": "string", "maxLength": 50 },
+        "country": { "type": "string", "maxLength": 50 },
+        "timeZone": { "type": "string", "maxLength": 50 },
+        "heroImageUrl": { "type": "string", "maxLength": 500 },
+        "heroMediaId": { "type": "string", "maxLength": 100 },
+        "cityNote": { "type": "string", "maxLength": 1000 },
+        "priorityTier": { "type": "number", "enum": [1, 2, 3] },
+        "enabled": { "type": "boolean" },
+        "metricsPrivate": { "type": "object" },
+        "adminNote": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["slug", "name", "state", "priorityTier", "enabled"]
+    },
+    "Venue": {
+      "title": "Venue",
+      "description": "Concert venue location details across Switzerland and Germany",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 150 },
+        "address": { "type": "string", "maxLength": 300 },
+        "cityId": { "type": "string", "maxLength": 100 },
+        "capacityRange": { "type": "string", "maxLength": 50 },
+        "website": { "type": "string", "maxLength": 300 },
+        "contactName": { "type": "string", "maxLength": 100 },
+        "contactEmail": { "type": "string", "maxLength": 150 },
+        "timeZone": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["name", "address", "cityId"]
+    },
+    "Show": {
+      "title": "Show",
+      "description": "Live concert date with official ticketing URL and verified CHF/EUR pricing",
+      "type": "object",
+      "properties": {
+        "tourId": { "type": "string", "maxLength": 100 },
+        "cityId": { "type": "string", "maxLength": 100 },
+        "venueId": { "type": "string", "maxLength": 100 },
+        "date": { "type": "string", "maxLength": 30 },
+        "doorsTime": { "type": "string", "maxLength": 30 },
+        "showTime": { "type": "string", "maxLength": 30 },
+        "timeZone": { "type": "string", "maxLength": 50 },
+        "agePolicy": { "type": "string", "enum": ["all_ages", "18_plus", "21_plus"] },
+        "opener": { "type": "string", "maxLength": 150 },
+        "status": { "type": "string", "enum": ["on_sale", "low_tickets", "sold_out", "cancelled", "postponed", "past"] },
+        "officialTicketUrl": { "type": "string", "maxLength": 500 },
+        "ticketVendorName": { "type": "string", "maxLength": 100 },
+        "priceLabel": { "type": "string", "maxLength": 100 },
+        "priceSource": { "type": "string", "maxLength": 100 },
+        "priceVerifiedOn": { "type": "string", "maxLength": 30 },
+        "experiences": { "type": "array" },
+        "publicNotice": { "type": "string", "maxLength": 500 }
+      },
+      "required": ["cityId", "venueId", "date", "agePolicy", "status"]
+    },
+    "PartnerOffer": {
+      "title": "PartnerOffer",
+      "description": "Official Mouthwatering Records, vinyl, presale, and Diary Club partner offer",
+      "type": "object",
+      "properties": {
+        "partnerName": { "type": "string", "maxLength": 100 },
+        "partnerLogoUrl": { "type": "string", "maxLength": 500 },
+        "offerType": { "type": "string", "enum": ["fan_membership", "vinyl", "presale", "streaming", "merch", "other"] },
+        "headline": { "type": "string", "maxLength": 200 },
+        "discountText": { "type": "string", "maxLength": 200 },
+        "scope": { "type": "string", "enum": ["all_visitors", "members_only", "city", "segment"] },
+        "cityId": { "type": "string", "maxLength": 100 },
+        "segmentKey": { "type": "string", "maxLength": 100 },
+        "startAt": { "type": "string", "maxLength": 50 },
+        "endAt": { "type": "string", "maxLength": 50 },
+        "status": { "type": "string", "enum": ["draft", "approved", "paused", "expired"] },
+        "ctaLabel": { "type": "string", "maxLength": 100 },
+        "ctaUrl": { "type": "string", "maxLength": 500 },
+        "finePrint": { "type": "string", "maxLength": 3000 },
+        "signedTermsRef": { "type": "string", "maxLength": 200 },
+        "ticketRelated": { "type": "boolean" },
+        "ticketingPartnerApproved": { "type": "boolean" },
+        "ticketingVendorName": { "type": "string", "maxLength": 100 },
+        "sponsoredLabel": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["partnerName", "offerType", "headline", "discountText", "scope", "finePrint", "sponsoredLabel", "status"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Registered Diary Club member profile (PII restricted to owner and admins)",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 150 },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "role": { "type": "string", "enum": ["member", "fan_support", "tour_admin", "content_admin", "partnerships", "super_admin"] },
+        "cityId": { "type": "string", "maxLength": 100 },
+        "segments": { "type": "array" },
+        "confirmed18Plus": { "type": "boolean" },
+        "confirmed18PlusAt": { "type": "string", "maxLength": 50 },
+        "language": { "type": "string", "maxLength": 10 },
+        "notificationPrefs": { "type": "object" },
+        "status": { "type": "string", "enum": ["active", "suspended", "removed"] },
+        "adminNotes": { "type": "string", "maxLength": 1000 },
+        "createdByAdmin": { "type": "boolean" },
+        "lastLoginAt": { "type": "string", "maxLength": 50 },
+        "createdAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["uid", "displayName", "status"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Delegated management staff authorization record",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 150 },
+        "role": { "type": "string", "enum": ["super_admin", "content_admin", "tour_admin", "fan_support", "partnerships"] },
+        "grantedAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["email", "role"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Direct communication thread between Diary Club member and DANA Official Management",
+      "type": "object",
+      "properties": {
+        "memberUid": { "type": "string", "maxLength": 128 },
+        "memberName": { "type": "string", "maxLength": 100 },
+        "memberEmail": { "type": "string", "maxLength": 150 },
+        "subject": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["open", "waiting", "closed"] },
+        "assigneeUid": { "type": "string", "maxLength": 128 },
+        "initiatedByAdmin": { "type": "boolean" },
+        "requestedByMember": { "type": "boolean" },
+        "cityId": { "type": "string", "maxLength": 100 },
+        "segmentSnapshot": { "type": "array" },
+        "lastMessage": { "type": "string", "maxLength": 1000 },
+        "lastMessageAt": { "type": "string", "maxLength": 50 },
+        "createdAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["memberUid", "subject", "status"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Individual message in a member-management conversation thread",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "senderRole": { "type": "string", "enum": ["member", "team"] },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "body": { "type": "string", "maxLength": 4000 },
+        "hidden": { "type": "boolean" },
+        "mediaAttachment": { "type": "object" },
+        "documentAttachment": { "type": "object" },
+        "createdAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["senderUid", "senderRole", "body", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app notification addressed to a specific Diary Club member",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["show", "presale", "music", "offer", "message_reply", "news"] },
+        "title": { "type": "string", "maxLength": 200 },
+        "body": { "type": "string", "maxLength": 1000 },
+        "link": { "type": "string", "maxLength": 300 },
+        "channel": { "type": "string", "enum": ["in_app", "email", "push"] },
+        "readAt": { "type": "string", "maxLength": 50 },
+        "createdAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["uid", "type", "title", "body", "createdAt"]
+    },
+    "Inquiry": {
+      "title": "Inquiry",
+      "description": "Inbound inquiry from Fans, Press, or Booking forms",
+      "type": "object",
+      "properties": {
+        "category": { "type": "string", "enum": ["fans", "press", "booking"] },
+        "name": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 150 },
+        "city": { "type": "string", "maxLength": 100 },
+        "message": { "type": "string", "maxLength": 3000 },
+        "outlet": { "type": "string", "maxLength": 150 },
+        "deadline": { "type": "string", "maxLength": 50 },
+        "proposedDate": { "type": "string", "maxLength": 50 },
+        "capacity": { "type": "string", "maxLength": 50 },
+        "internalNotes": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["new", "contacted", "hold", "offer_sent", "booked", "declined", "closed"] },
+        "createdAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["category", "name", "email", "message", "status"]
+    },
+    "NewsPost": {
+      "title": "NewsPost",
+      "description": "Curated DANA news dispatch or announcement",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "maxLength": 100 },
+        "title": { "type": "string", "maxLength": 200 },
+        "body": { "type": "string", "maxLength": 10000 },
+        "tags": { "type": "array" },
+        "publishAt": { "type": "string", "maxLength": 50 },
+        "status": { "type": "string", "enum": ["draft", "review", "approved", "published", "archived"] },
+        "authorTeam": { "type": "string", "maxLength": 100 },
+        "heroImageUrl": { "type": "string", "maxLength": 500 }
+      },
+      "required": ["slug", "title", "body", "status", "authorTeam"]
+    },
+    "CopyItem": {
+      "title": "CopyItem",
+      "description": "Approved text fragment with source audit trail",
+      "type": "object",
+      "properties": {
+        "pageRef": { "type": "string", "maxLength": 100 },
+        "key": { "type": "string", "maxLength": 100 },
+        "body": { "type": "string", "maxLength": 10000 },
+        "status": { "type": "string", "enum": ["pending", "approved", "changes_requested"] },
+        "author": { "type": "string", "maxLength": 100 },
+        "sourceNote": { "type": "string", "maxLength": 500 },
+        "approvedAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["pageRef", "key", "body", "status"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative audit record",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 150 },
+        "actorRole": { "type": "string", "maxLength": 50 },
+        "action": { "type": "string", "maxLength": 100 },
+        "targetCollection": { "type": "string", "maxLength": 100 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "object" },
+        "timestamp": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["actorEmail", "action", "targetCollection", "timestamp"]
+    },
+    "MerchItem": {
+      "title": "MerchItem",
+      "description": "Official Mouthwatering Records vinyl and DANA merchandise catalog item",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "priceLabel": { "type": "string", "maxLength": 50 },
+        "status": { "type": "string", "enum": ["available", "low_stock", "sold_out"] },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "officialStoreUrl": { "type": "string", "maxLength": 500 },
+        "sortOrder": { "type": "number" }
+      },
+      "required": ["title", "priceLabel", "status", "officialStoreUrl"]
+    },
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Global platform configuration and social channels for officialdanamusic.online",
+      "type": "object",
+      "properties": {
+        "maintenanceMode": { "type": "boolean" },
+        "defaultLanguage": { "type": "string", "maxLength": 10 },
+        "communityNameApproved": { "type": "boolean" },
+        "footerText": { "type": "string", "maxLength": 500 },
+        "socialLinks": { "type": "object" }
+      },
+      "required": ["maintenanceMode", "defaultLanguage"]
+    },
+    "ClickEvent": {
+      "title": "ClickEvent",
+      "description": "Outbound ticket or partner offer click telemetry event",
+      "type": "object",
+      "properties": {
+        "showId": { "type": "string", "maxLength": 128 },
+        "cityId": { "type": "string", "maxLength": 128 },
+        "offerId": { "type": "string", "maxLength": 128 },
+        "timestamp": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["timestamp"]
+    }
+  },
+  "firestore": {
+    "/artist_profile/{profileId}": {
+      "schema": { "$ref": "#/entities/ArtistProfile" },
+      "description": "Official DANA artist biography and profile documents"
+    },
+    "/releases/{releaseId}": {
+      "schema": { "$ref": "#/entities/Release" },
+      "description": "DANA discography releases"
+    },
+    "/tracks/{trackId}": {
+      "schema": { "$ref": "#/entities/Track" },
+      "description": "Individual tracks across DANA releases"
+    },
+    "/cities/{cityId}": {
+      "schema": { "$ref": "#/entities/City" },
+      "description": "Swiss and German tour city hubs"
+    },
+    "/venues/{venueId}": {
+      "schema": { "$ref": "#/entities/Venue" },
+      "description": "Concert venue directory"
+    },
+    "/shows/{showId}": {
+      "schema": { "$ref": "#/entities/Show" },
+      "description": "Tour dates and concert archive"
+    },
+    "/offers/{offerId}": {
+      "schema": { "$ref": "#/entities/PartnerOffer" },
+      "description": "Mouthwatering Records vinyl, presale, and Diary Club offers"
+    },
+    "/members/{memberId}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "Diary Club member user profiles (PII isolated)"
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Delegated admin staff records"
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Member-to-management direct messaging threads"
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Messages inside member support conversations"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "In-app member notifications"
+    },
+    "/inquiries/{inquiryId}": {
+      "schema": { "$ref": "#/entities/Inquiry" },
+      "description": "Public contact, press, and festival booking submissions"
+    },
+    "/news_posts/{postId}": {
+      "schema": { "$ref": "#/entities/NewsPost" },
+      "description": "News dispatches and tour announcements"
+    },
+    "/copy_items/{copyId}": {
+      "schema": { "$ref": "#/entities/CopyItem" },
+      "description": "Controlled editorial copy and factual claims"
+    },
+    "/merch_items/{merchId}": {
+      "schema": { "$ref": "#/entities/MerchItem" },
+      "description": "Curated Mouthwatering Records vinyl and merchandise items"
+    },
+    "/site_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteSettings" },
+      "description": "Global site settings for officialdanamusic.online"
+    },
+    "/audit_log/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable administrative audit trail"
+    },
+    "/ticket_clicks/{clickId}": {
+      "schema": { "$ref": "#/entities/ClickEvent" },
+      "description": "Outbound ticket link click analytics"
+    },
+    "/offer_clicks/{clickId}": {
+      "schema": { "$ref": "#/entities/ClickEvent" },
+      "description": "Outbound partner offer click analytics"
+    }
+  }
+}
