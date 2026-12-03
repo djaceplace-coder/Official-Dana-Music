@@ -15,20 +15,28 @@ import {
 
 export const AdminSettingsPage: React.FC = () => {
   const { siteSettings, updateSiteSettings, syncSeedDataToFirestore } = useDatabase();
-  const { changeAdminPasscode, resetAdminPasscodeToDefault, adminPasscodeUpdatedAt } = useAuth();
+  const {
+    adminLockEnabled,
+    adminHasPassword,
+    adminHasRecoveryWord,
+    adminPasscodeUpdatedAt,
+    setAdminPasswordLock,
+    toggleAdminLock,
+    clearAdminPasswordLock,
+  } = useAuth();
   const [form, setForm] = useState(siteSettings);
   const [saved, setSaved] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncedDone, setSyncedDone] = useState(false);
 
-  // Change / Reset 8-digit Admin Passcode state
-  const [newPasscode, setNewPasscode] = useState('');
-  const [confirmPasscode, setConfirmPasscode] = useState('');
-  const [showCodes, setShowCodes] = useState(false);
-  const [passcodeSaving, setPasscodeSaving] = useState(false);
-  const [passcodeResetting, setPasscodeResetting] = useState(false);
-  const [passcodeError, setPasscodeError] = useState('');
-  const [passcodeSuccess, setPasscodeSuccess] = useState('');
+  // Optional Admin Password Lock + Recovery Word state
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [recoveryWord, setRecoveryWord] = useState('');
+  const [showSecrets, setShowSecrets] = useState(false);
+  const [lockSaving, setLockSaving] = useState(false);
+  const [lockError, setLockError] = useState('');
+  const [lockSuccess, setLockSuccess] = useState('');
 
   useEffect(() => {
     setForm(siteSettings);
@@ -55,56 +63,76 @@ export const AdminSettingsPage: React.FC = () => {
     }
   };
 
-  const handlePasscodeChange = async (e: React.FormEvent) => {
+  const handleSavePasswordLock = async (e: React.FormEvent) => {
     e.preventDefault();
-    setPasscodeError('');
-    setPasscodeSuccess('');
+    setLockError('');
+    setLockSuccess('');
 
-    if (!/^\d{8}$/.test(newPasscode)) {
-      setPasscodeError('New passcode must be exactly 8 numeric digits (0–9).');
+    if (newPassword.length < 4 || newPassword.length > 64) {
+      setLockError('Admin password must be between 4 and 64 characters.');
       return;
     }
-    if (newPasscode !== confirmPasscode) {
-      setPasscodeError('New passcode and confirmation passcode do not match.');
+    if (newPassword !== confirmPassword) {
+      setLockError('Password and confirmation password do not match.');
+      return;
+    }
+    if (!adminHasRecoveryWord && recoveryWord.trim().length < 3) {
+      setLockError('Please enter a recovery word (at least 3 characters) so you can reset or unlock if forgotten.');
       return;
     }
 
-    setPasscodeSaving(true);
+    setLockSaving(true);
     try {
-      await changeAdminPasscode(newPasscode, confirmPasscode);
-      setNewPasscode('');
-      setConfirmPasscode('');
-      setPasscodeSuccess('8-digit admin passcode saved on server and active immediately.');
-      setTimeout(() => setPasscodeSuccess(''), 6000);
+      await setAdminPasswordLock(newPassword, confirmPassword, recoveryWord);
+      setNewPassword('');
+      setConfirmPassword('');
+      setRecoveryWord('');
+      setLockSuccess('Admin password protection is now ON with your recovery word saved.');
+      setTimeout(() => setLockSuccess(''), 6000);
     } catch (err) {
-      setPasscodeError(
-        err instanceof Error ? err.message : 'Unable to update admin passcode.'
-      );
+      setLockError(err instanceof Error ? err.message : 'Unable to save admin password lock.');
     } finally {
-      setPasscodeSaving(false);
+      setLockSaving(false);
     }
   };
 
-  const handleResetToDefault = async () => {
-    setPasscodeError('');
-    setPasscodeSuccess('');
-    setPasscodeResetting(true);
+  const handleToggleLock = async () => {
+    setLockError('');
+    setLockSuccess('');
+    setLockSaving(true);
     try {
-      await resetAdminPasscodeToDefault();
-      setNewPasscode('');
-      setConfirmPasscode('');
-      setPasscodeSuccess('Admin passcode reset to default (12345678) and active immediately.');
-      setTimeout(() => setPasscodeSuccess(''), 6000);
-    } catch (err) {
-      setPasscodeError(
-        err instanceof Error ? err.message : 'Unable to reset admin passcode.'
+      const next = !adminLockEnabled;
+      await toggleAdminLock(next);
+      setLockSuccess(
+        next
+          ? 'Admin password protection is now ON.'
+          : 'Admin password protection is now OFF. Console opens directly without a password.'
       );
+      setTimeout(() => setLockSuccess(''), 6000);
+    } catch (err) {
+      setLockError(err instanceof Error ? err.message : 'Unable to update lock toggle.');
     } finally {
-      setPasscodeResetting(false);
+      setLockSaving(false);
     }
   };
 
-  const sanitizeDigits = (val: string) => val.replace(/\D/g, '').slice(0, 8);
+  const handleClearPassword = async () => {
+    setLockError('');
+    setLockSuccess('');
+    setLockSaving(true);
+    try {
+      await clearAdminPasswordLock();
+      setNewPassword('');
+      setConfirmPassword('');
+      setRecoveryWord('');
+      setLockSuccess('Admin password & recovery word cleared. Console lock is OFF.');
+      setTimeout(() => setLockSuccess(''), 6000);
+    } catch (err) {
+      setLockError(err instanceof Error ? err.message : 'Unable to clear admin password.');
+    } finally {
+      setLockSaving(false);
+    }
+  };
 
   return (
     <div className="space-y-6 max-w-4xl">
@@ -112,8 +140,8 @@ export const AdminSettingsPage: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold text-white">Global Site Settings &amp; Security Controls</h1>
           <p className="text-xs text-gray-400 mt-0.5">
-            Manage officialdanamusic.online operational policies, 8-digit admin passcode lock,
-            streaming endpoints, and DANA Firestore catalog sync.
+            Manage officialdanamusic.online operational policies, optional admin console password lock
+            &amp; recovery word, streaming endpoints, and DANA Firestore catalog sync.
           </p>
         </div>
         {saved && (
@@ -123,17 +151,26 @@ export const AdminSettingsPage: React.FC = () => {
         )}
       </div>
 
-      {/* 8-Digit Admin Passcode Rotation */}
+      {/* Optional Admin Console Password Lock, Reset & Recovery Word */}
       <form
-        onSubmit={handlePasscodeChange}
+        onSubmit={handleSavePasswordLock}
         className="bg-[#14161D] border border-amber-500/30 rounded-xl p-6 space-y-4 text-xs"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2A2E3D] pb-3">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2A2E3D] pb-3">
+          <div className="flex items-center gap-2.5">
             <KeyRound className="w-4 h-4 text-amber-400" />
             <h2 className="text-sm font-bold uppercase tracking-wider text-white">
-              Admin Console 8-Digit Passcode
+              Optional Admin Password Lock &amp; Recovery
             </h2>
+            <span
+              className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase border ${
+                adminLockEnabled
+                  ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                  : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+              }`}
+            >
+              {adminLockEnabled ? 'LOCK ON' : 'LOCK OFF (OPEN)'}
+            </span>
           </div>
           <div className="flex items-center gap-3">
             {adminPasscodeUpdatedAt && (
@@ -143,97 +180,140 @@ export const AdminSettingsPage: React.FC = () => {
             )}
             <button
               type="button"
-              onClick={() => setShowCodes((prev) => !prev)}
+              onClick={() => setShowSecrets((prev) => !prev)}
               className="inline-flex items-center gap-1 text-[11px] text-gray-300 hover:text-amber-400"
             >
-              {showCodes ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-              <span>{showCodes ? 'Hide Digits' : 'Show Digits'}</span>
+              {showSecrets ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              <span>{showSecrets ? 'Hide Fields' : 'Show Fields'}</span>
             </button>
           </div>
         </div>
 
-        <p className="text-gray-400 leading-relaxed">
-          Since your Management Console is already unlocked, enter any new 8-digit passcode below to
-          update it immediately, or restore the standard{' '}
-          <span className="font-mono text-amber-300">12345678</span> passcode in one click. Changes
-          persist across server restarts.
-        </p>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-lg bg-[#1F222E] border border-[#2A2E3D]">
+          <p className="text-gray-300 leading-relaxed">
+            {adminLockEnabled
+              ? 'Password protection is currently ON. Visitors to /admin must enter your password or use your recovery word.'
+              : adminHasPassword
+              ? 'Password protection is OFF (saved password paused). The admin console opens directly until you turn the lock back ON.'
+              : 'No admin password is set. The Management Console opens directly until you set a password and recovery word below.'}
+          </p>
+          {(adminLockEnabled || adminHasPassword) && (
+            <button
+              type="button"
+              disabled={lockSaving}
+              onClick={handleToggleLock}
+              className={`px-3.5 py-2 rounded font-bold shrink-0 transition-colors disabled:opacity-50 ${
+                adminLockEnabled
+                  ? 'bg-amber-500/15 text-amber-300 border border-amber-500/40 hover:bg-amber-500/25'
+                  : 'bg-emerald-500 text-black hover:bg-emerald-400'
+              }`}
+            >
+              {adminLockEnabled ? 'Turn Lock OFF' : 'Turn Lock ON'}
+            </button>
+          )}
+        </div>
 
-        {passcodeError && (
+        {lockError && (
           <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400">
-            {passcodeError}
+            {lockError}
           </div>
         )}
-        {passcodeSuccess && (
+        {lockSuccess && (
           <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 flex items-center gap-1.5">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>{passcodeSuccess}</span>
+            <span>{lockSuccess}</span>
           </div>
         )}
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="space-y-1">
-            <div className="flex items-center justify-between">
-              <label className="text-gray-400">New 8-Digit Passcode *</label>
-              <span className="font-mono text-[10px] text-gray-500">{newPasscode.length}/8</span>
-            </div>
+            <label className="text-gray-400">
+              {adminHasPassword ? 'New Admin Password *' : 'Set Admin Password *'}
+            </label>
             <input
-              type={showCodes ? 'text' : 'password'}
-              inputMode="numeric"
-              name="dana-new-passcode"
-              maxLength={8}
+              type="text"
+              name="dana-admin-set-password"
+              maxLength={64}
               required
-              autoComplete="new-password"
+              autoComplete="off"
               data-lpignore="true"
-              value={newPasscode}
-              onChange={(e) => setNewPasscode(sanitizeDigits(e.target.value))}
-              placeholder="Enter 8 digits"
-              className="w-full bg-[#1F222E] border border-[#2A2E3D] rounded px-3 py-2 text-white font-mono tracking-widest focus:outline-none focus:border-amber-500"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="4–64 characters"
+              className={`w-full bg-[#1F222E] border border-[#2A2E3D] rounded px-3 py-2 text-white font-mono focus:outline-none focus:border-amber-500 ${
+                !showSecrets && newPassword.length > 0 ? 'passcode-masked' : ''
+              }`}
             />
           </div>
           <div className="space-y-1">
-            <div className="flex items-center justify-between">
-              <label className="text-gray-400">Confirm New Passcode *</label>
-              <span className="font-mono text-[10px] text-gray-500">
-                {confirmPasscode.length}/8
-              </span>
-            </div>
+            <label className="text-gray-400">Confirm Password *</label>
             <input
-              type={showCodes ? 'text' : 'password'}
-              inputMode="numeric"
-              name="dana-confirm-passcode"
-              maxLength={8}
+              type="text"
+              name="dana-admin-confirm-password"
+              maxLength={64}
               required
-              autoComplete="new-password"
+              autoComplete="off"
               data-lpignore="true"
-              value={confirmPasscode}
-              onChange={(e) => setConfirmPasscode(sanitizeDigits(e.target.value))}
-              placeholder="Repeat 8 digits"
-              className="w-full bg-[#1F222E] border border-[#2A2E3D] rounded px-3 py-2 text-white font-mono tracking-widest focus:outline-none focus:border-amber-500"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Repeat password"
+              className={`w-full bg-[#1F222E] border border-[#2A2E3D] rounded px-3 py-2 text-white font-mono focus:outline-none focus:border-amber-500 ${
+                !showSecrets && confirmPassword.length > 0 ? 'passcode-masked' : ''
+              }`}
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-gray-400">
+              Recovery Word {adminHasRecoveryWord ? '(optional to keep existing)' : '*'}
+            </label>
+            <input
+              type="text"
+              name="dana-admin-set-recovery"
+              maxLength={128}
+              required={!adminHasRecoveryWord}
+              autoComplete="off"
+              data-lpignore="true"
+              value={recoveryWord}
+              onChange={(e) => setRecoveryWord(e.target.value)}
+              placeholder={adminHasRecoveryWord ? 'Enter new word to replace' : 'e.g. secret phrase'}
+              className={`w-full bg-[#1F222E] border border-[#2A2E3D] rounded px-3 py-2 text-white font-mono focus:outline-none focus:border-amber-500 ${
+                !showSecrets && recoveryWord.length > 0 ? 'passcode-masked' : ''
+              }`}
             />
           </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-          <button
-            type="button"
-            disabled={passcodeResetting || passcodeSaving}
-            onClick={handleResetToDefault}
-            className="px-3.5 py-2 rounded border border-[#2A2E3D] bg-[#1F222E] text-gray-200 hover:border-amber-500/60 hover:text-amber-300 transition-colors flex items-center gap-1.5 disabled:opacity-50"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${passcodeResetting ? 'animate-spin' : ''}`} />
-            <span>
-              {passcodeResetting ? 'Restoring...' : 'Reset to Default (12345678)'}
+          {adminHasPassword || adminLockEnabled ? (
+            <button
+              type="button"
+              disabled={lockSaving}
+              onClick={handleClearPassword}
+              className="px-3.5 py-2 rounded border border-red-500/30 bg-red-500/10 text-red-300 hover:bg-red-500/20 transition-colors flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Reset &amp; Remove Password</span>
+            </button>
+          ) : (
+            <span className="text-[11px] text-gray-500">
+              Save your recovery word somewhere safe — it lets you reset or disable the lock if you
+              ever forget your password.
             </span>
-          </button>
+          )}
 
           <button
             type="submit"
-            disabled={passcodeSaving || passcodeResetting}
+            disabled={lockSaving}
             className="px-4 py-2 rounded bg-amber-500 text-black font-bold hover:bg-amber-400 transition-colors flex items-center gap-1.5 disabled:opacity-50"
           >
             <KeyRound className="w-3.5 h-3.5" />
-            <span>{passcodeSaving ? 'Saving Passcode...' : 'Save New 8-Digit Passcode'}</span>
+            <span>
+              {lockSaving
+                ? 'Saving...'
+                : adminHasPassword
+                ? 'Reset / Update Password & Turn ON'
+                : 'Set Password & Turn Lock ON'}
+            </span>
           </button>
         </div>
       </form>

@@ -18,6 +18,7 @@ export type ThemeAtmosphere = 'adaptive' | 'vinyl' | 'biel' | 'montreux';
 
 const FAN_LOCAL_TOKEN_KEY = 'dana_member_token';
 const FAN_SESSION_TOKEN_KEY = 'dana_member_session_token';
+const LOCAL_ADMIN_VAULT_KEY = 'dana_admin_vault_v2';
 
 interface AuthContextType {
   currentUser: { uid: string; email: string | null; displayName?: string | null } | null;
@@ -26,6 +27,10 @@ interface AuthContextType {
   isAdmin: boolean;
   adminToken: string | null;
   fanToken: string | null;
+  adminLockEnabled: boolean;
+  adminHasPassword: boolean;
+  adminHasRecoveryWord: boolean;
+  adminLockLoaded: boolean;
   adminPasscodeUpdatedAt: string | null;
   isLoading: boolean;
   is18PlusConfirmed: boolean;
@@ -51,13 +56,22 @@ interface AuthContextType {
     rememberMe?: boolean
   ) => Promise<void>;
   signOut: () => Promise<void>;
-  verifyAdminPasscode: (passcode: string) => Promise<void>;
-  changeAdminPasscode: (
-    newPasscode: string,
-    confirmPasscode: string,
-    currentPasscode?: string
+  openAdminIfUnlocked: () => Promise<boolean>;
+  unlockAdminWithPassword: (password: string) => Promise<void>;
+  recoverAdminWithWord: (
+    recoveryWord: string,
+    action: 'reset_password' | 'disable_lock',
+    newPassword?: string,
+    confirmPassword?: string,
+    newRecoveryWord?: string
   ) => Promise<void>;
-  resetAdminPasscodeToDefault: () => Promise<void>;
+  setAdminPasswordLock: (
+    password: string,
+    confirmPassword: string,
+    recoveryWord: string
+  ) => Promise<void>;
+  toggleAdminLock: (enable: boolean) => Promise<void>;
+  clearAdminPasswordLock: () => Promise<void>;
   lockAdminConsole: () => Promise<void>;
   updateMemberProfile: (updates: Partial<Member>) => Promise<void>;
 }
@@ -122,7 +136,7 @@ async function parseApiJson<T>(res: Response): Promise<T> {
       bodyText.includes('Cookie check')
     ) {
       throw new PreviewCookieBlockedError(
-        'Preview session cookie was interrupted or blocked by browser privacy settings. Click "Refresh Preview Session" or open the app in a new tab, then enter your 8-digit passcode.'
+        'Preview session cookie was interrupted or blocked by browser privacy settings. Click "Refresh Preview Session" or open the app in a new tab, then try again.'
       );
     }
     throw new Error(
@@ -131,6 +145,63 @@ async function parseApiJson<T>(res: Response): Promise<T> {
   }
 
   return (await res.json().catch(() => ({}))) as T;
+}
+
+interface LocalAdminVault {
+  enabled: boolean;
+  passwordSalt?: string;
+  passwordHash?: string;
+  recoverySalt?: string;
+  recoveryHash?: string;
+  updatedAt: string | null;
+}
+
+function loadLocalAdminVault(): LocalAdminVault {
+  try {
+    const raw = localStorage.getItem(LOCAL_ADMIN_VAULT_KEY);
+    if (!raw) return { enabled: false, updatedAt: null };
+    const parsed = JSON.parse(raw) as Partial<LocalAdminVault>;
+    const hasPassword = Boolean(parsed.passwordSalt && parsed.passwordHash);
+    return {
+      enabled: Boolean(parsed.enabled) && hasPassword,
+      ...(hasPassword ? { passwordSalt: parsed.passwordSalt, passwordHash: parsed.passwordHash } : {}),
+      ...(parsed.recoverySalt && parsed.recoveryHash
+        ? { recoverySalt: parsed.recoverySalt, recoveryHash: parsed.recoveryHash }
+        : {}),
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : null,
+    };
+  } catch {
+    return { enabled: false, updatedAt: null };
+  }
+}
+
+function saveLocalAdminVault(vault: LocalAdminVault): void {
+  try {
+    localStorage.setItem(LOCAL_ADMIN_VAULT_KEY, JSON.stringify(vault));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function randomSaltHex(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function hashLocalSecret(secret: string, salt: string): Promise<string> {
+  const data = new TextEncoder().encode(`${salt}:${secret}`);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function safeEqualHex(a: string, b: string): boolean {
+  if (!a || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
 }
 
 function formatFirebaseAuthError(err: unknown): string {
@@ -207,11 +278,60 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [cookieConsent, setCookieConsentState] = useState<'all' | 'essential' | null>(null);
   const [rememberedEmail, setRememberedEmail] = useState<string>('');
 
-  // Server-verified Admin session token held strictly in memory
+  // Server-verified Admin session & optional password lock state
   const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [localAdminUnlocked, setLocalAdminUnlocked] = useState(false);
+  const [adminLockEnabled, setAdminLockEnabled] = useState(false);
+  const [adminHasPassword, setAdminHasPassword] = useState(false);
+  const [adminHasRecoveryWord, setAdminHasRecoveryWord] = useState(false);
+  const [adminLockLoaded, setAdminLockLoaded] = useState(false);
   const [adminPasscodeUpdatedAt, setAdminPasscodeUpdatedAt] = useState<string | null>(null);
 
   const signingUpRef = useRef(false);
+  const serverAdminApiAvailableRef = useRef<boolean | null>(null);
+
+  const refreshAdminLockStatus = async () => {
+    try {
+      const res = await apiFetchWithRetry('/api/admin/lock-status', {}, 1);
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (res.ok && ct.includes('application/json')) {
+        const data = (await res.json()) as {
+          enabled?: boolean;
+          hasPassword?: boolean;
+          hasRecoveryWord?: boolean;
+          updatedAt?: string | null;
+        };
+        serverAdminApiAvailableRef.current = true;
+        const enabled = Boolean(data.enabled);
+        const hasPassword = Boolean(data.hasPassword);
+        const hasRecoveryWord = Boolean(data.hasRecoveryWord);
+        setAdminLockEnabled(enabled);
+        setAdminHasPassword(hasPassword);
+        setAdminHasRecoveryWord(hasRecoveryWord);
+        setAdminPasscodeUpdatedAt(data.updatedAt || null);
+        setAdminLockLoaded(true);
+        return { enabled, hasPassword, hasRecoveryWord, serverAvailable: true };
+      }
+    } catch {
+      // Fall through to local vault check
+    }
+
+    serverAdminApiAvailableRef.current = false;
+    const local = loadLocalAdminVault();
+    const hasPassword = Boolean(local.passwordHash);
+    const hasRecoveryWord = Boolean(local.recoveryHash);
+    setAdminLockEnabled(local.enabled);
+    setAdminHasPassword(hasPassword);
+    setAdminHasRecoveryWord(hasRecoveryWord);
+    setAdminPasscodeUpdatedAt(local.updatedAt);
+    setAdminLockLoaded(true);
+    return {
+      enabled: local.enabled,
+      hasPassword,
+      hasRecoveryWord,
+      serverAvailable: false,
+    };
+  };
 
   useEffect(() => {
     const savedTheme = (localStorage.getItem('dana_theme') as 'dark' | 'light') || 'dark';
@@ -281,6 +401,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           storeFanToken(null, false);
         });
     }
+
+    refreshAdminLockStatus().catch(() => {});
   }, []);
 
   const toggleTheme = () => {
@@ -420,11 +542,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Real-time listener on the signed-in Firebase member's profile
   useEffect(() => {
+    const adminActive = Boolean(adminToken || localAdminUnlocked);
     if (!firebaseUser?.uid) {
       if (!serverUser) {
         setMemberProfile(null);
       }
-      setRole(adminToken ? 'super_admin' : 'member');
+      setRole(adminActive ? 'super_admin' : 'member');
       return;
     }
 
@@ -441,9 +564,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (data.cityId && !localStorage.getItem('dana_selected_city')) {
             setSelectedCityId(data.cityId);
           }
-          setRole(adminToken ? 'super_admin' : data.role || 'member');
+          setRole(adminActive ? 'super_admin' : data.role || 'member');
         } else {
-          setRole(adminToken ? 'super_admin' : 'member');
+          setRole(adminActive ? 'super_admin' : 'member');
         }
       },
       (err) => {
@@ -452,7 +575,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
 
     return () => unsubMember();
-  }, [firebaseUser?.uid, serverUser, adminToken]);
+  }, [firebaseUser?.uid, serverUser, adminToken, localAdminUnlocked]);
 
   const signInWithServer = async (cleanEmail: string, pass: string, rememberMe: boolean) => {
     const res = await apiFetchWithRetry('/api/auth/signin', {
@@ -654,85 +777,385 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const verifyAdminPasscode = async (passcode: string) => {
-    const cleaned = passcode.replace(/\D/g, '');
+  const openAdminIfUnlocked = async (): Promise<boolean> => {
+    const status = await refreshAdminLockStatus();
+    if (status.enabled) {
+      return false;
+    }
+
+    if (status.serverAvailable) {
+      try {
+        const res = await apiFetchWithRetry('/api/admin/open-session', { method: 'POST' }, 1);
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (res.ok && ct.includes('application/json')) {
+          const data = (await res.json()) as {
+            authenticated?: boolean;
+            token?: string;
+            passcodeUpdatedAt?: string | null;
+          };
+          if (data.authenticated && data.token) {
+            setAdminToken(data.token);
+            setLocalAdminUnlocked(true);
+            setAdminPasscodeUpdatedAt(data.passcodeUpdatedAt || null);
+            setRole('super_admin');
+            return true;
+          }
+        }
+        if (res.status === 403) {
+          setAdminLockEnabled(true);
+          return false;
+        }
+      } catch {
+        // Fall back to local unlocked mode if server endpoint unavailable
+      }
+    }
+
+    setLocalAdminUnlocked(true);
+    setRole('super_admin');
+    return true;
+  };
+
+  const unlockAdminWithPassword = async (password: string) => {
+    const trimmed = password;
+    if (trimmed.length < 4 || trimmed.length > 64) {
+      throw new Error('Password must be between 4 and 64 characters.');
+    }
+
     const res = await apiFetchWithRetry('/api/admin/verify-passcode', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ passcode: cleaned }),
+      body: JSON.stringify({ password: trimmed }),
     });
+
+    if (res.status === 404) {
+      const local = loadLocalAdminVault();
+      if (!local.enabled || !local.passwordSalt || !local.passwordHash) {
+        setLocalAdminUnlocked(true);
+        setAdminLockEnabled(false);
+        setRole('super_admin');
+        return;
+      }
+      const candidateHash = await hashLocalSecret(trimmed, local.passwordSalt);
+      if (!safeEqualHex(candidateHash, local.passwordHash)) {
+        throw new Error('Incorrect admin password. Please check and try again, or use your recovery word.');
+      }
+      setLocalAdminUnlocked(true);
+      setRole('super_admin');
+      return;
+    }
+
     const data = await parseApiJson<{
       authenticated?: boolean;
+      lockEnabled?: boolean;
       token?: string;
-      passcodeUpdatedAt?: string;
+      passcodeUpdatedAt?: string | null;
       error?: string;
     }>(res);
     if (!res.ok || !data.authenticated || !data.token) {
-      throw new Error(data.error || 'Incorrect 8-digit admin passcode.');
+      throw new Error(data.error || 'Incorrect admin password. Please check and try again.');
     }
+    serverAdminApiAvailableRef.current = true;
     setAdminToken(data.token);
+    setLocalAdminUnlocked(true);
+    if (typeof data.lockEnabled === 'boolean') {
+      setAdminLockEnabled(data.lockEnabled);
+    }
     setAdminPasscodeUpdatedAt(data.passcodeUpdatedAt || null);
     setRole('super_admin');
   };
 
-  const changeAdminPasscode = async (
-    newPasscode: string,
-    confirmPasscode: string,
-    currentPasscode?: string
+  const recoverAdminWithWord = async (
+    recoveryWord: string,
+    action: 'reset_password' | 'disable_lock',
+    newPassword?: string,
+    confirmPassword?: string,
+    newRecoveryWord?: string
   ) => {
+    const cleanWord = recoveryWord.trim().toLowerCase();
+    if (cleanWord.length < 3) {
+      throw new Error('Please enter your recovery word.');
+    }
+    if (action === 'reset_password') {
+      if (!newPassword || newPassword.length < 4 || newPassword.length > 64) {
+        throw new Error('New password must be between 4 and 64 characters.');
+      }
+      if (newPassword !== confirmPassword) {
+        throw new Error('New password and confirmation do not match.');
+      }
+    }
+
+    const res = await apiFetchWithRetry('/api/admin/recover-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        recoveryWord,
+        action,
+        ...(newPassword ? { newPassword, confirmPassword } : {}),
+        ...(newRecoveryWord ? { newRecoveryWord } : {}),
+      }),
+    });
+
+    if (res.status === 404) {
+      const local = loadLocalAdminVault();
+      if (!local.enabled || !local.recoverySalt || !local.recoveryHash) {
+        throw new Error('No recovery word is configured.');
+      }
+      const candidateRecHash = await hashLocalSecret(cleanWord, local.recoverySalt);
+      if (!safeEqualHex(candidateRecHash, local.recoveryHash)) {
+        throw new Error('Recovery word did not match. Check spelling and try again.');
+      }
+      const now = new Date().toISOString();
+      if (action === 'disable_lock') {
+        saveLocalAdminVault({ enabled: false, updatedAt: now });
+        setAdminLockEnabled(false);
+        setAdminHasPassword(false);
+        setAdminHasRecoveryWord(false);
+        setAdminPasscodeUpdatedAt(now);
+        setLocalAdminUnlocked(true);
+        setRole('super_admin');
+        return;
+      }
+      const passwordSalt = randomSaltHex();
+      const passwordHash = await hashLocalSecret(newPassword || '', passwordSalt);
+      let recoverySalt = local.recoverySalt;
+      let recoveryHash = local.recoveryHash;
+      if (newRecoveryWord && newRecoveryWord.trim().length >= 3) {
+        recoverySalt = randomSaltHex();
+        recoveryHash = await hashLocalSecret(newRecoveryWord.trim().toLowerCase(), recoverySalt);
+      }
+      saveLocalAdminVault({
+        enabled: true,
+        passwordSalt,
+        passwordHash,
+        recoverySalt,
+        recoveryHash,
+        updatedAt: now,
+      });
+      setAdminLockEnabled(true);
+      setAdminHasPassword(true);
+      setAdminHasRecoveryWord(true);
+      setAdminPasscodeUpdatedAt(now);
+      setLocalAdminUnlocked(true);
+      setRole('super_admin');
+      return;
+    }
+
+    const data = await parseApiJson<{
+      recovered?: boolean;
+      lockEnabled?: boolean;
+      hasPassword?: boolean;
+      hasRecoveryWord?: boolean;
+      token?: string;
+      passcodeUpdatedAt?: string | null;
+      error?: string;
+    }>(res);
+    if (!res.ok || !data.recovered || !data.token) {
+      throw new Error(data.error || 'Could not recover admin access with that recovery word.');
+    }
+    setAdminToken(data.token);
+    setLocalAdminUnlocked(true);
+    setAdminLockEnabled(Boolean(data.lockEnabled));
+    setAdminHasPassword(Boolean(data.hasPassword));
+    setAdminHasRecoveryWord(Boolean(data.hasRecoveryWord));
+    setAdminPasscodeUpdatedAt(data.passcodeUpdatedAt || new Date().toISOString());
+    setRole('super_admin');
+  };
+
+  const applyLocalLockSettings = async (
+    action: 'set' | 'enable' | 'disable' | 'clear',
+    password?: string,
+    recoveryWord?: string
+  ) => {
+    const existing = loadLocalAdminVault();
+    const now = new Date().toISOString();
+    if (action === 'clear') {
+      saveLocalAdminVault({ enabled: false, updatedAt: now });
+      setAdminLockEnabled(false);
+      setAdminHasPassword(false);
+      setAdminHasRecoveryWord(false);
+      setAdminPasscodeUpdatedAt(now);
+      return;
+    }
+    if (action === 'disable') {
+      saveLocalAdminVault({ ...existing, enabled: false, updatedAt: now });
+      setAdminLockEnabled(false);
+      setAdminHasPassword(Boolean(existing.passwordHash));
+      setAdminHasRecoveryWord(Boolean(existing.recoveryHash));
+      setAdminPasscodeUpdatedAt(now);
+      return;
+    }
+    if (action === 'enable') {
+      if (!existing.passwordHash || !existing.recoveryHash) {
+        throw new Error('Please set a password and recovery word first before turning lock ON.');
+      }
+      saveLocalAdminVault({ ...existing, enabled: true, updatedAt: now });
+      setAdminLockEnabled(true);
+      setAdminHasPassword(true);
+      setAdminHasRecoveryWord(true);
+      setAdminPasscodeUpdatedAt(now);
+      return;
+    }
+    const passwordSalt = randomSaltHex();
+    const passwordHash = await hashLocalSecret(password || '', passwordSalt);
+    let recoverySalt = existing.recoverySalt;
+    let recoveryHash = existing.recoveryHash;
+    const normRec = (recoveryWord || '').trim().toLowerCase();
+    if (normRec.length >= 3) {
+      recoverySalt = randomSaltHex();
+      recoveryHash = await hashLocalSecret(normRec, recoverySalt);
+    }
+    saveLocalAdminVault({
+      enabled: true,
+      passwordSalt,
+      passwordHash,
+      recoverySalt,
+      recoveryHash,
+      updatedAt: now,
+    });
+    setAdminLockEnabled(true);
+    setAdminHasPassword(true);
+    setAdminHasRecoveryWord(true);
+    setAdminPasscodeUpdatedAt(now);
+  };
+
+  const setAdminPasswordLock = async (
+    password: string,
+    confirmPassword: string,
+    recoveryWord: string
+  ) => {
+    if (password.length < 4 || password.length > 64) {
+      throw new Error('Admin password must be between 4 and 64 characters.');
+    }
+    if (password !== confirmPassword) {
+      throw new Error('Password and confirmation password do not match.');
+    }
+    const normRec = recoveryWord.trim();
+    if (!adminHasRecoveryWord && normRec.length < 3) {
+      throw new Error('Please enter a recovery word (at least 3 characters) for password recovery.');
+    }
+    if (normRec.length > 0 && normRec.length < 3) {
+      throw new Error('Recovery word must be at least 3 characters.');
+    }
+
     if (!adminToken) {
-      throw new Error('Admin session expired. Please unlock the console again.');
+      await applyLocalLockSettings('set', password, recoveryWord);
+      return;
     }
-    const payload: Record<string, string> = {
-      newPasscode: newPasscode.replace(/\D/g, ''),
-      confirmPasscode: confirmPasscode.replace(/\D/g, ''),
-    };
-    if (currentPasscode && currentPasscode.trim()) {
-      payload.currentPasscode = currentPasscode.replace(/\D/g, '');
-    }
-    const res = await apiFetchWithRetry('/api/admin/change-passcode', {
+
+    const res = await apiFetchWithRetry('/api/admin/lock-settings', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${adminToken}`,
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        action: 'set',
+        password,
+        confirmPassword,
+        recoveryWord,
+      }),
     });
+
+    if (res.status === 404) {
+      await applyLocalLockSettings('set', password, recoveryWord);
+      return;
+    }
+
     const data = await parseApiJson<{
       updated?: boolean;
+      lockEnabled?: boolean;
+      hasPassword?: boolean;
+      hasRecoveryWord?: boolean;
       token?: string;
-      passcodeUpdatedAt?: string;
+      passcodeUpdatedAt?: string | null;
       error?: string;
     }>(res);
     if (!res.ok || !data.updated || !data.token) {
-      throw new Error(data.error || 'Could not update admin passcode.');
+      throw new Error(data.error || 'Could not save admin password lock.');
     }
     setAdminToken(data.token);
+    setAdminLockEnabled(Boolean(data.lockEnabled));
+    setAdminHasPassword(Boolean(data.hasPassword));
+    setAdminHasRecoveryWord(Boolean(data.hasRecoveryWord));
     setAdminPasscodeUpdatedAt(data.passcodeUpdatedAt || new Date().toISOString());
   };
 
-  const resetAdminPasscodeToDefault = async () => {
+  const toggleAdminLock = async (enable: boolean) => {
+    const action = enable ? 'enable' : 'disable';
     if (!adminToken) {
-      throw new Error('Admin session expired. Please unlock the console again.');
+      await applyLocalLockSettings(action);
+      return;
     }
-    const res = await apiFetchWithRetry('/api/admin/change-passcode', {
+
+    const res = await apiFetchWithRetry('/api/admin/lock-settings', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${adminToken}`,
       },
-      body: JSON.stringify({ action: 'reset_default' }),
+      body: JSON.stringify({ action }),
     });
+
+    if (res.status === 404) {
+      await applyLocalLockSettings(action);
+      return;
+    }
+
     const data = await parseApiJson<{
       updated?: boolean;
+      lockEnabled?: boolean;
+      hasPassword?: boolean;
+      hasRecoveryWord?: boolean;
       token?: string;
-      passcodeUpdatedAt?: string;
+      passcodeUpdatedAt?: string | null;
       error?: string;
     }>(res);
     if (!res.ok || !data.updated || !data.token) {
-      throw new Error(data.error || 'Could not reset admin passcode.');
+      throw new Error(data.error || 'Could not update admin lock state.');
     }
     setAdminToken(data.token);
+    setAdminLockEnabled(Boolean(data.lockEnabled));
+    setAdminHasPassword(Boolean(data.hasPassword));
+    setAdminHasRecoveryWord(Boolean(data.hasRecoveryWord));
+    setAdminPasscodeUpdatedAt(data.passcodeUpdatedAt || new Date().toISOString());
+  };
+
+  const clearAdminPasswordLock = async () => {
+    if (!adminToken) {
+      await applyLocalLockSettings('clear');
+      return;
+    }
+
+    const res = await apiFetchWithRetry('/api/admin/lock-settings', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({ action: 'clear' }),
+    });
+
+    if (res.status === 404) {
+      await applyLocalLockSettings('clear');
+      return;
+    }
+
+    const data = await parseApiJson<{
+      updated?: boolean;
+      lockEnabled?: boolean;
+      hasPassword?: boolean;
+      hasRecoveryWord?: boolean;
+      token?: string;
+      passcodeUpdatedAt?: string | null;
+      error?: string;
+    }>(res);
+    if (!res.ok || !data.updated || !data.token) {
+      throw new Error(data.error || 'Could not clear admin password.');
+    }
+    setAdminToken(data.token);
+    setAdminLockEnabled(false);
+    setAdminHasPassword(false);
+    setAdminHasRecoveryWord(false);
     setAdminPasscodeUpdatedAt(data.passcodeUpdatedAt || new Date().toISOString());
   };
 
@@ -744,6 +1167,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }).catch(() => {});
     }
     setAdminToken(null);
+    setLocalAdminUnlocked(false);
     setRole(memberProfile?.role || 'member');
   };
 
@@ -814,7 +1238,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     : null;
 
-  const isAdmin = Boolean(adminToken);
+  const isAdmin = Boolean(adminToken || localAdminUnlocked);
 
   return (
     <AuthContext.Provider
@@ -825,6 +1249,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isAdmin,
         adminToken,
         fanToken,
+        adminLockEnabled,
+        adminHasPassword,
+        adminHasRecoveryWord,
+        adminLockLoaded,
         adminPasscodeUpdatedAt,
         isLoading,
         is18PlusConfirmed,
@@ -843,9 +1271,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signIn,
         signUp,
         signOut,
-        verifyAdminPasscode,
-        changeAdminPasscode,
-        resetAdminPasscodeToDefault,
+        openAdminIfUnlocked,
+        unlockAdminWithPassword,
+        recoverAdminWithWord,
+        setAdminPasswordLock,
+        toggleAdminLock,
+        clearAdminPasswordLock,
         lockAdminConsole,
         updateMemberProfile,
       }}

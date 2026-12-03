@@ -75,12 +75,13 @@ function normalizePath(path: string): string {
 }
 
 function AppContent() {
-  const { isAdmin, atmosphere } = useAuth();
+  const { isAdmin, adminLockEnabled, adminLockLoaded, openAdminIfUnlocked, atmosphere } = useAuth();
   const { releases, shows, cities, newsPosts, siteSettings } = useDatabase();
 
   const [currentRoute, setCurrentRoute] = useState<string>(() =>
     normalizePath(window.location.pathname || '/')
   );
+  const [openingAdmin, setOpeningAdmin] = useState(false);
   const [selectedRelease, setSelectedRelease] = useState<Release | null>(null);
   const [selectedShow, setSelectedShow] = useState<Show | null>(null);
   const [selectedNewsPost, setSelectedNewsPost] = useState<NewsPost | null>(null);
@@ -162,9 +163,35 @@ function AppContent() {
     navigate(`/news/${post.slug}`);
   };
 
+  const isAdminRoute = currentRoute === '/admin' || currentRoute.startsWith('/admin/');
+
+  useEffect(() => {
+    if (!isAdminRoute || isAdmin) return;
+    let active = true;
+    setOpeningAdmin(true);
+    openAdminIfUnlocked()
+      .catch(() => false)
+      .finally(() => {
+        if (active) setOpeningAdmin(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAdminRoute, isAdmin]);
+
   // Admin Portal Routing
-  if (currentRoute === '/admin' || currentRoute.startsWith('/admin/')) {
+  if (isAdminRoute) {
     if (!isAdmin) {
+      if (!adminLockLoaded || openingAdmin || !adminLockEnabled) {
+        return (
+          <div className="min-h-screen bg-[#0c0a09] text-[#f7f3ec] flex flex-col items-center justify-center p-6 text-center space-y-3">
+            <div className="w-8 h-8 rounded-full border-2 border-[#e05a33] border-t-transparent animate-spin" />
+            <p className="text-xs font-mono uppercase tracking-widest text-stone-400">
+              Opening DANA Management Console...
+            </p>
+          </div>
+        );
+      }
       return (
         <AdminLoginPage
           onSuccess={() => {

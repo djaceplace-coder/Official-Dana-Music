@@ -39,20 +39,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ navigateAdmin })
     isLiveConnected,
     syncSeedDataToFirestore,
   } = useDatabase();
-  const { changeAdminPasscode, resetAdminPasscodeToDefault } = useAuth();
+  const {
+    adminLockEnabled,
+    adminHasPassword,
+    adminHasRecoveryWord,
+    setAdminPasswordLock,
+    toggleAdminLock,
+    clearAdminPasswordLock,
+  } = useAuth();
 
   const [syncing, setSyncing] = useState(false);
   const [syncedDone, setSyncedDone] = useState(false);
 
-  // Quick Change / Reset Admin Passcode panel right inside Admin Dashboard
-  const [showPasscodePanel, setShowPasscodePanel] = useState(false);
-  const [newPasscode, setNewPasscode] = useState('');
-  const [confirmPasscode, setConfirmPasscode] = useState('');
-  const [showDigits, setShowDigits] = useState(false);
-  const [passcodeSaving, setPasscodeSaving] = useState(false);
-  const [passcodeResetting, setPasscodeResetting] = useState(false);
-  const [passcodeError, setPasscodeError] = useState('');
-  const [passcodeSuccess, setPasscodeSuccess] = useState('');
+  // Quick Optional Admin Password Lock & Recovery Word drawer inside Admin Dashboard
+  const [showLockPanel, setShowLockPanel] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [recoveryWord, setRecoveryWord] = useState('');
+  const [showSecrets, setShowSecrets] = useState(false);
+  const [lockSaving, setLockSaving] = useState(false);
+  const [lockError, setLockError] = useState('');
+  const [lockSuccess, setLockSuccess] = useState('');
 
   const upcomingShows = shows.filter((s) => s.status !== 'past');
   const pendingApprovals = copyItems.filter((c) => c.status === 'pending');
@@ -73,54 +80,72 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ navigateAdmin })
     }
   };
 
-  const sanitizeDigits = (val: string) => val.replace(/\D/g, '').slice(0, 8);
-
-  const handleUpdatePasscode = async (e: React.FormEvent) => {
+  const handleSavePasswordLock = async (e: React.FormEvent) => {
     e.preventDefault();
-    setPasscodeError('');
-    setPasscodeSuccess('');
+    setLockError('');
+    setLockSuccess('');
 
-    if (!/^\d{8}$/.test(newPasscode)) {
-      setPasscodeError('New passcode must be 8 numeric digits.');
+    if (newPassword.length < 4 || newPassword.length > 64) {
+      setLockError('Password must be between 4 and 64 characters.');
       return;
     }
-    if (newPasscode !== confirmPasscode) {
-      setPasscodeError('New passcode and confirmation do not match.');
+    if (newPassword !== confirmPassword) {
+      setLockError('Password and confirmation do not match.');
+      return;
+    }
+    if (!adminHasRecoveryWord && recoveryWord.trim().length < 3) {
+      setLockError('Please set a recovery word (at least 3 characters) for password recovery.');
       return;
     }
 
-    setPasscodeSaving(true);
+    setLockSaving(true);
     try {
-      await changeAdminPasscode(newPasscode, confirmPasscode);
-      setNewPasscode('');
-      setConfirmPasscode('');
-      setPasscodeSuccess('Admin 8-digit passcode updated and saved on server.');
-      setTimeout(() => setPasscodeSuccess(''), 6000);
+      await setAdminPasswordLock(newPassword, confirmPassword, recoveryWord);
+      setNewPassword('');
+      setConfirmPassword('');
+      setRecoveryWord('');
+      setLockSuccess('Admin password lock is ON with your recovery word saved.');
+      setTimeout(() => setLockSuccess(''), 6000);
     } catch (err) {
-      setPasscodeError(
-        err instanceof Error ? err.message : 'Failed to update admin passcode.'
-      );
+      setLockError(err instanceof Error ? err.message : 'Failed to save admin password lock.');
     } finally {
-      setPasscodeSaving(false);
+      setLockSaving(false);
     }
   };
 
-  const handleResetDefaultPasscode = async () => {
-    setPasscodeError('');
-    setPasscodeSuccess('');
-    setPasscodeResetting(true);
+  const handleToggleLock = async () => {
+    setLockError('');
+    setLockSuccess('');
+    setLockSaving(true);
     try {
-      await resetAdminPasscodeToDefault();
-      setNewPasscode('');
-      setConfirmPasscode('');
-      setPasscodeSuccess('Admin passcode restored to default (12345678).');
-      setTimeout(() => setPasscodeSuccess(''), 6000);
-    } catch (err) {
-      setPasscodeError(
-        err instanceof Error ? err.message : 'Failed to reset admin passcode.'
+      const next = !adminLockEnabled;
+      await toggleAdminLock(next);
+      setLockSuccess(
+        next ? 'Admin password lock turned ON.' : 'Admin password lock turned OFF.'
       );
+      setTimeout(() => setLockSuccess(''), 6000);
+    } catch (err) {
+      setLockError(err instanceof Error ? err.message : 'Failed to toggle lock.');
     } finally {
-      setPasscodeResetting(false);
+      setLockSaving(false);
+    }
+  };
+
+  const handleClearLock = async () => {
+    setLockError('');
+    setLockSuccess('');
+    setLockSaving(true);
+    try {
+      await clearAdminPasswordLock();
+      setNewPassword('');
+      setConfirmPassword('');
+      setRecoveryWord('');
+      setLockSuccess('Admin password removed and lock turned OFF.');
+      setTimeout(() => setLockSuccess(''), 6000);
+    } catch (err) {
+      setLockError(err instanceof Error ? err.message : 'Failed to clear password.');
+    } finally {
+      setLockSaving(false);
     }
   };
 
@@ -265,14 +290,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ navigateAdmin })
           </button>
           <button
             onClick={() => {
-              setShowPasscodePanel((prev) => !prev);
-              setPasscodeError('');
-              setPasscodeSuccess('');
+              setShowLockPanel((prev) => !prev);
+              setLockError('');
+              setLockSuccess('');
             }}
             className="px-4 py-2 text-xs font-semibold rounded-md border border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 transition-colors flex items-center space-x-1.5"
           >
             <KeyRound className="w-4 h-4" />
-            <span>Change Admin Passcode</span>
+            <span>Password Lock ({adminLockEnabled ? 'ON' : 'OFF'})</span>
           </button>
           <button
             onClick={handleSyncCatalog}
@@ -297,29 +322,43 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ navigateAdmin })
           </button>
         </div>
 
-        {/* Inline Change 8-Digit Admin Passcode Drawer */}
-        {showPasscodePanel && (
+        {/* Inline Optional Admin Password Lock & Recovery Drawer */}
+        {showLockPanel && (
           <form
-            onSubmit={handleUpdatePasscode}
+            onSubmit={handleSavePasswordLock}
             className="mt-4 p-5 rounded-xl border border-amber-500/40 bg-[#0B0C10] space-y-4 text-xs"
           >
-            <div className="flex items-center justify-between border-b border-[#2A2E3D] pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2A2E3D] pb-3">
               <div className="flex items-center gap-2 text-amber-400 font-bold uppercase tracking-wider">
                 <KeyRound className="w-4 h-4" />
-                <span>Update or Reset 8-Digit Admin Passcode</span>
+                <span>Admin Password Lock ({adminLockEnabled ? 'ON' : 'OFF'})</span>
               </div>
               <div className="flex items-center gap-3">
+                {(adminLockEnabled || adminHasPassword) && (
+                  <button
+                    type="button"
+                    disabled={lockSaving}
+                    onClick={handleToggleLock}
+                    className={`px-2.5 py-1 rounded text-[11px] font-bold transition-colors ${
+                      adminLockEnabled
+                        ? 'bg-amber-500/15 text-amber-300 border border-amber-500/40'
+                        : 'bg-emerald-500 text-black'
+                    }`}
+                  >
+                    {adminLockEnabled ? 'Turn OFF' : 'Turn ON'}
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => setShowDigits((prev) => !prev)}
+                  onClick={() => setShowSecrets((prev) => !prev)}
                   className="inline-flex items-center gap-1 text-[11px] text-gray-300 hover:text-amber-400"
                 >
-                  {showDigits ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  <span>{showDigits ? 'Hide' : 'Show'}</span>
+                  {showSecrets ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  <span>{showSecrets ? 'Hide' : 'Show'}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setShowPasscodePanel(false)}
+                  onClick={() => setShowLockPanel(false)}
                   className="text-gray-400 hover:text-white"
                 >
                   <X className="w-4 h-4" />
@@ -327,77 +366,102 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ navigateAdmin })
               </div>
             </div>
 
-            {passcodeError && (
+            {lockError && (
               <div className="p-2.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400">
-                {passcodeError}
+                {lockError}
               </div>
             )}
-            {passcodeSuccess && (
+            {lockSuccess && (
               <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>{passcodeSuccess}</span>
+                <span>{lockSuccess}</span>
               </div>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <label className="text-gray-400">New 8-Digit Passcode *</label>
-                  <span className="font-mono text-[10px] text-gray-500">{newPasscode.length}/8</span>
-                </div>
+                <label className="text-gray-400">
+                  {adminHasPassword ? 'New Password *' : 'Set Password *'}
+                </label>
                 <input
-                  type={showDigits ? 'text' : 'password'}
-                  inputMode="numeric"
-                  name="dana-quick-new-passcode"
-                  maxLength={8}
+                  type="text"
+                  name="dana-quick-password"
+                  maxLength={64}
                   required
-                  autoComplete="new-password"
+                  autoComplete="off"
                   data-lpignore="true"
-                  value={newPasscode}
-                  onChange={(e) => setNewPasscode(sanitizeDigits(e.target.value))}
-                  placeholder="Enter 8 digits"
-                  className="w-full bg-[#1F222E] border border-[#2A2E3D] rounded px-3 py-2 text-white font-mono tracking-widest focus:outline-none focus:border-amber-500"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="4–64 chars"
+                  className={`w-full bg-[#1F222E] border border-[#2A2E3D] rounded px-3 py-2 text-white font-mono focus:outline-none focus:border-amber-500 ${
+                    !showSecrets && newPassword.length > 0 ? 'passcode-masked' : ''
+                  }`}
                 />
               </div>
               <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <label className="text-gray-400">Confirm New Passcode *</label>
-                  <span className="font-mono text-[10px] text-gray-500">
-                    {confirmPasscode.length}/8
-                  </span>
-                </div>
+                <label className="text-gray-400">Confirm Password *</label>
                 <input
-                  type={showDigits ? 'text' : 'password'}
-                  inputMode="numeric"
-                  name="dana-quick-confirm-passcode"
-                  maxLength={8}
+                  type="text"
+                  name="dana-quick-confirm"
+                  maxLength={64}
                   required
-                  autoComplete="new-password"
+                  autoComplete="off"
                   data-lpignore="true"
-                  value={confirmPasscode}
-                  onChange={(e) => setConfirmPasscode(sanitizeDigits(e.target.value))}
-                  placeholder="Repeat 8 digits"
-                  className="w-full bg-[#1F222E] border border-[#2A2E3D] rounded px-3 py-2 text-white font-mono tracking-widest focus:outline-none focus:border-amber-500"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Repeat password"
+                  className={`w-full bg-[#1F222E] border border-[#2A2E3D] rounded px-3 py-2 text-white font-mono focus:outline-none focus:border-amber-500 ${
+                    !showSecrets && confirmPassword.length > 0 ? 'passcode-masked' : ''
+                  }`}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-gray-400">
+                  Recovery Word {adminHasRecoveryWord ? '(optional)' : '*'}
+                </label>
+                <input
+                  type="text"
+                  name="dana-quick-recovery"
+                  maxLength={128}
+                  required={!adminHasRecoveryWord}
+                  autoComplete="off"
+                  data-lpignore="true"
+                  value={recoveryWord}
+                  onChange={(e) => setRecoveryWord(e.target.value)}
+                  placeholder="Secret recovery word"
+                  className={`w-full bg-[#1F222E] border border-[#2A2E3D] rounded px-3 py-2 text-white font-mono focus:outline-none focus:border-amber-500 ${
+                    !showSecrets && recoveryWord.length > 0 ? 'passcode-masked' : ''
+                  }`}
                 />
               </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <button
-                type="button"
-                disabled={passcodeResetting || passcodeSaving}
-                onClick={handleResetDefaultPasscode}
-                className="px-3 py-2 rounded border border-[#2A2E3D] bg-[#1F222E] text-gray-200 hover:border-amber-500/60 hover:text-amber-300 transition-colors flex items-center gap-1.5 disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${passcodeResetting ? 'animate-spin' : ''}`} />
-                <span>{passcodeResetting ? 'Restoring...' : 'Reset to Default (12345678)'}</span>
-              </button>
+              {(adminHasPassword || adminLockEnabled) ? (
+                <button
+                  type="button"
+                  disabled={lockSaving}
+                  onClick={handleClearLock}
+                  className="px-3 py-2 rounded border border-red-500/30 bg-red-500/10 text-red-300 hover:bg-red-500/20 transition-colors flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Reset &amp; Remove Password</span>
+                </button>
+              ) : (
+                <span className="text-[11px] text-gray-500">
+                  Console stays open with no password until you save one here.
+                </span>
+              )}
               <button
                 type="submit"
-                disabled={passcodeSaving || passcodeResetting}
+                disabled={lockSaving}
                 className="px-4 py-2 rounded bg-amber-500 text-black font-bold hover:bg-amber-400 transition-colors disabled:opacity-50"
               >
-                {passcodeSaving ? 'Updating...' : 'Save New 8-Digit Passcode'}
+                {lockSaving
+                  ? 'Saving...'
+                  : adminHasPassword
+                  ? 'Update Password & Turn ON'
+                  : 'Set Password & Turn ON'}
               </button>
             </div>
           </form>
@@ -507,7 +571,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ navigateAdmin })
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-gray-300">
           <div className="p-3 rounded-lg bg-[#1F222E] flex items-center justify-between">
             <span>Admin Console Protection</span>
-            <span className="text-emerald-400 font-mono font-bold">8-DIGIT SERVER VAULT</span>
+            <span
+              className={`font-mono font-bold ${
+                adminLockEnabled ? 'text-emerald-400' : 'text-amber-300'
+              }`}
+            >
+              {adminLockEnabled ? 'OPTIONAL LOCK: ON' : 'OPTIONAL LOCK: OFF (OPEN)'}
+            </span>
           </div>
           <div className="p-3 rounded-lg bg-[#1F222E] flex items-center justify-between">
             <span>Diary Club Member Auth</span>

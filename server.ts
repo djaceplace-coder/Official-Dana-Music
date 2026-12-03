@@ -21,7 +21,10 @@ const SESSION_SECRET =
 const ADMIN_TOKEN_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
 const FAN_REMEMBER_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const FAN_SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
-const PASSCODE_REGEX = /^\d{8}$/;
+const ADMIN_PASSWORD_MIN_LEN = 4;
+const ADMIN_PASSWORD_MAX_LEN = 64;
+const RECOVERY_WORD_MIN_LEN = 3;
+const RECOVERY_WORD_MAX_LEN = 128;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const VALID_MEMBER_ROLES = new Set([
@@ -76,7 +79,7 @@ const VALID_CMS_SECTIONS = new Set([
 ]);
 
 const DATA_DIR = path.join(process.cwd(), '.data');
-const HASH_STORE_PATH = path.join(DATA_DIR, 'admin-passcode-hash.json');
+const LOCK_STORE_PATH = path.join(DATA_DIR, 'admin-lock.json');
 const MEMBERS_STORE_PATH = path.join(DATA_DIR, 'members-auth.json');
 const CHATS_STORE_PATH = path.join(DATA_DIR, 'chats-store.json');
 const ORDERS_STORE_PATH = path.join(DATA_DIR, 'orders-store.json');
@@ -119,20 +122,14 @@ function writeJsonFile(filePath: string, value: unknown): void {
   }
 }
 
-// Precomputed salted scrypt digest of the initial 8-digit passcode (never exposed to client)
-const DEFAULT_PASSCODE_RECORD = {
-  salt: 'd8f3a1c7b904e25f6a1c8e3b7d4209fa',
-  hash: '561da9b5701f660b37b94586d72b3431306721e9d4fc37084244e100b8485e2fbe31779f1e9407ae377810a96cc74b5b57d3f1c26910655f3bb627252713dffb',
-  updatedAt: '2026-12-01T00:00:00.000Z',
-};
-
-interface PasscodeRecord {
-  salt: string;
-  hash: string;
-  updatedAt: string;
-  source?: 'default' | 'env' | 'custom';
-  envFingerprint?: string;
-  version?: number;
+interface AdminLockRecord {
+  enabled: boolean;
+  passwordSalt?: string;
+  passwordHash?: string;
+  recoverySalt?: string;
+  recoveryHash?: string;
+  updatedAt: string | null;
+  version: number;
 }
 
 interface StoredMemberProfile {
@@ -300,68 +297,51 @@ function verifySecret(candidate: string, salt: string, expectedHex: string): boo
   return crypto.timingSafeEqual(candidateBuf, storedBuf);
 }
 
-function fingerprintEnvPasscode(envCode: string): string {
-  return crypto.createHash('sha256').update(envCode).digest('hex');
+function normalizeRecoveryWord(word: string): string {
+  return word.trim().toLowerCase();
 }
 
-function loadPasscodeRecord(): PasscodeRecord {
-  const envCode = (process.env.ADMIN_PASSCODE || '').trim();
-  const hasValidEnvCode = PASSCODE_REGEX.test(envCode);
-  const currentEnvFp = fingerprintEnvPasscode(hasValidEnvCode ? envCode : '');
-
+function loadAdminLockRecord(): AdminLockRecord {
   try {
-    if (fs.existsSync(HASH_STORE_PATH)) {
-      const raw = fs.readFileSync(HASH_STORE_PATH, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<PasscodeRecord>;
-      if (
-        typeof parsed.salt === 'string' &&
-        parsed.salt.length >= 16 &&
-        typeof parsed.hash === 'string' &&
-        parsed.hash.length === 128
-      ) {
-        const storedFp = typeof parsed.envFingerprint === 'string' ? parsed.envFingerprint : undefined;
-        // Respect custom/saved passcode unless ADMIN_PASSCODE env secret explicitly changed
-        if (!hasValidEnvCode || !storedFp || storedFp === currentEnvFp) {
-          return {
-            salt: parsed.salt,
-            hash: parsed.hash,
-            updatedAt:
-              typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
-            source: parsed.source || 'custom',
-            envFingerprint: storedFp || currentEnvFp,
-            version: typeof parsed.version === 'number' && parsed.version >= 1 ? parsed.version : 1,
-          };
-        }
-      }
+    if (fs.existsSync(LOCK_STORE_PATH)) {
+      const raw = fs.readFileSync(LOCK_STORE_PATH, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<AdminLockRecord>;
+      const hasValidPassword =
+        typeof parsed.passwordSalt === 'string' &&
+        parsed.passwordSalt.length >= 16 &&
+        typeof parsed.passwordHash === 'string' &&
+        parsed.passwordHash.length === 128;
+      const hasValidRecovery =
+        typeof parsed.recoverySalt === 'string' &&
+        parsed.recoverySalt.length >= 16 &&
+        typeof parsed.recoveryHash === 'string' &&
+        parsed.recoveryHash.length === 128;
+
+      return {
+        enabled: Boolean(parsed.enabled) && hasValidPassword,
+        ...(hasValidPassword
+          ? { passwordSalt: parsed.passwordSalt, passwordHash: parsed.passwordHash }
+          : {}),
+        ...(hasValidRecovery
+          ? { recoverySalt: parsed.recoverySalt, recoveryHash: parsed.recoveryHash }
+          : {}),
+        updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : null,
+        version: typeof parsed.version === 'number' && parsed.version >= 1 ? parsed.version : 1,
+      };
     }
   } catch {
-    // Fall back to env or default digest
-  }
-
-  if (hasValidEnvCode) {
-    const salt = crypto.randomBytes(16).toString('hex');
-    const envRecord: PasscodeRecord = {
-      salt,
-      hash: hashSecret(envCode, salt),
-      updatedAt: new Date().toISOString(),
-      source: 'env',
-      envFingerprint: currentEnvFp,
-      version: 1,
-    };
-    savePasscodeRecord(envRecord);
-    return envRecord;
+    // Default to unlocked when no lock file exists
   }
 
   return {
-    ...DEFAULT_PASSCODE_RECORD,
-    source: 'default',
-    envFingerprint: currentEnvFp,
+    enabled: false,
+    updatedAt: null,
     version: 1,
   };
 }
 
-function savePasscodeRecord(record: PasscodeRecord): void {
-  writeJsonFile(HASH_STORE_PATH, record);
+function saveAdminLockRecord(record: AdminLockRecord): void {
+  writeJsonFile(LOCK_STORE_PATH, record);
 }
 
 function loadMembersStore(): StoredMemberAuthRecord[] {
@@ -442,8 +422,8 @@ function saveCmsStore(cms: Record<string, unknown>): void {
   writeJsonFile(CMS_STORE_PATH, { cms });
 }
 
-let activePasscodeRecord: PasscodeRecord = loadPasscodeRecord();
-let passcodeVersion = activePasscodeRecord.version || 1;
+let activeAdminLock: AdminLockRecord = loadAdminLockRecord();
+let passcodeVersion = activeAdminLock.version || 1;
 const memberRecords: StoredMemberAuthRecord[] = loadMembersStore();
 const chatStore = loadChatsStore();
 const ordersStore: StoredOrderRequest[] = loadOrdersStore();
@@ -478,9 +458,23 @@ function createOrderReference(orderType: StoredOrderRequest['orderType']): strin
   return `${prefix}-${code}`;
 }
 
-function verifyPasscodeAgainstActive(candidate: string): boolean {
-  if (!PASSCODE_REGEX.test(candidate)) return false;
-  return verifySecret(candidate, activePasscodeRecord.salt, activePasscodeRecord.hash);
+function verifyPasswordAgainstActive(candidate: string): boolean {
+  if (!activeAdminLock.enabled || !activeAdminLock.passwordSalt || !activeAdminLock.passwordHash) {
+    return false;
+  }
+  return verifySecret(candidate, activeAdminLock.passwordSalt, activeAdminLock.passwordHash);
+}
+
+function verifyRecoveryWordAgainstActive(candidate: string): boolean {
+  const normalized = normalizeRecoveryWord(candidate);
+  if (
+    normalized.length < RECOVERY_WORD_MIN_LEN ||
+    !activeAdminLock.recoverySalt ||
+    !activeAdminLock.recoveryHash
+  ) {
+    return false;
+  }
+  return verifySecret(normalized, activeAdminLock.recoverySalt, activeAdminLock.recoveryHash);
 }
 
 interface AdminTokenPayload {
@@ -1911,32 +1905,78 @@ async function startServer() {
   });
 
   // =========================================================
-  // Admin 8-Digit Passcode Lock Endpoints
+  // Optional Admin Console Password Lock, Reset & Recovery
   // =========================================================
-  app.post('/api/admin/verify-passcode', (req: Request, res: Response) => {
-    const ipKey = `admin:${getClientIp(req)}`;
-    if (isRateLimited(ipKey)) {
-      res.status(429).json({
-        error: 'Too many incorrect passcode attempts. Please wait 5 minutes before trying again.',
+  app.get('/api/admin/lock-status', (_req: Request, res: Response) => {
+    res.json({
+      enabled: activeAdminLock.enabled,
+      hasPassword: Boolean(activeAdminLock.passwordHash),
+      hasRecoveryWord: Boolean(activeAdminLock.recoveryHash),
+      updatedAt: activeAdminLock.updatedAt,
+    });
+  });
+
+  app.post('/api/admin/open-session', (_req: Request, res: Response) => {
+    if (activeAdminLock.enabled && activeAdminLock.passwordHash) {
+      res.status(403).json({
+        error: 'Admin password protection is currently enabled.',
+        lockEnabled: true,
       });
       return;
     }
 
-    const rawPasscode =
-      typeof req.body?.passcode === 'string'
+    const { token, expiresAt } = signAdminToken();
+    res.json({
+      authenticated: true,
+      lockEnabled: false,
+      token,
+      expiresAt,
+      passcodeUpdatedAt: activeAdminLock.updatedAt,
+    });
+  });
+
+  app.post('/api/admin/verify-passcode', (req: Request, res: Response) => {
+    if (!activeAdminLock.enabled || !activeAdminLock.passwordHash) {
+      const { token, expiresAt } = signAdminToken();
+      res.json({
+        authenticated: true,
+        lockEnabled: false,
+        token,
+        expiresAt,
+        passcodeUpdatedAt: activeAdminLock.updatedAt,
+      });
+      return;
+    }
+
+    const ipKey = `admin:${getClientIp(req)}`;
+    if (isRateLimited(ipKey)) {
+      res.status(429).json({
+        error: 'Too many incorrect password attempts. Please wait 5 minutes or use your recovery word.',
+      });
+      return;
+    }
+
+    const rawPassword =
+      typeof req.body?.password === 'string'
+        ? req.body.password
+        : typeof req.body?.passcode === 'string'
         ? req.body.passcode
         : typeof req.body?.passcode === 'number'
         ? String(req.body.passcode)
         : '';
-    const passcode = rawPasscode.replace(/\D/g, '');
-    if (!PASSCODE_REGEX.test(passcode)) {
-      res.status(400).json({ error: 'Passcode must be exactly 8 numeric digits.' });
+
+    if (rawPassword.length < ADMIN_PASSWORD_MIN_LEN || rawPassword.length > ADMIN_PASSWORD_MAX_LEN) {
+      res.status(400).json({
+        error: `Admin password must be between ${ADMIN_PASSWORD_MIN_LEN} and ${ADMIN_PASSWORD_MAX_LEN} characters.`,
+      });
       return;
     }
 
-    if (!verifyPasscodeAgainstActive(passcode)) {
+    if (!verifyPasswordAgainstActive(rawPassword)) {
       recordFailedAttempt(ipKey);
-      res.status(401).json({ error: 'Incorrect 8-digit admin passcode. Please check and try again.' });
+      res.status(401).json({
+        error: 'Incorrect admin password. Please check and try again, or use your recovery word.',
+      });
       return;
     }
 
@@ -1944,9 +1984,139 @@ async function startServer() {
     const { token, expiresAt } = signAdminToken();
     res.json({
       authenticated: true,
+      lockEnabled: true,
       token,
       expiresAt,
-      passcodeUpdatedAt: activePasscodeRecord.updatedAt,
+      passcodeUpdatedAt: activeAdminLock.updatedAt,
+    });
+  });
+
+  app.post('/api/admin/recover-password', (req: Request, res: Response) => {
+    if (!activeAdminLock.enabled || !activeAdminLock.recoveryHash) {
+      res.status(400).json({
+        error: 'No recovery word is configured on this admin lock.',
+      });
+      return;
+    }
+
+    const ipKey = `admin-recovery:${getClientIp(req)}`;
+    if (isRateLimited(ipKey)) {
+      res.status(429).json({
+        error: 'Too many recovery attempts. Please wait 5 minutes before trying again.',
+      });
+      return;
+    }
+
+    const recoveryWord =
+      typeof req.body?.recoveryWord === 'string' ? req.body.recoveryWord : '';
+    const action = req.body?.action === 'disable_lock' ? 'disable_lock' : 'reset_password';
+
+    if (!verifyRecoveryWordAgainstActive(recoveryWord)) {
+      recordFailedAttempt(ipKey);
+      res.status(401).json({
+        error: 'Recovery word did not match. Check spelling and try again.',
+      });
+      return;
+    }
+
+    clearFailedAttempts(ipKey);
+    const now = new Date().toISOString();
+
+    if (action === 'disable_lock') {
+      const nextVer = passcodeVersion + 1;
+      activeAdminLock = {
+        enabled: false,
+        updatedAt: now,
+        version: nextVer,
+      };
+      passcodeVersion = nextVer;
+      saveAdminLockRecord(activeAdminLock);
+
+      appendAudit({
+        actorUid: 'dana-admin',
+        actorEmail: 'management@officialdanamusic.online',
+        actorRole: 'super_admin',
+        action: 'RECOVER_DISABLE_ADMIN_LOCK',
+        targetCollection: 'admin_security',
+        targetId: 'admin_lock',
+        details: { enabled: false },
+      });
+
+      const { token, expiresAt } = signAdminToken();
+      res.json({
+        recovered: true,
+        lockEnabled: false,
+        hasPassword: false,
+        hasRecoveryWord: false,
+        token,
+        expiresAt,
+        passcodeUpdatedAt: now,
+      });
+      return;
+    }
+
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+    const confirmPassword =
+      typeof req.body?.confirmPassword === 'string' ? req.body.confirmPassword : '';
+    const newRecoveryWord =
+      typeof req.body?.newRecoveryWord === 'string' ? req.body.newRecoveryWord : '';
+
+    if (newPassword.length < ADMIN_PASSWORD_MIN_LEN || newPassword.length > ADMIN_PASSWORD_MAX_LEN) {
+      res.status(400).json({
+        error: `New password must be between ${ADMIN_PASSWORD_MIN_LEN} and ${ADMIN_PASSWORD_MAX_LEN} characters.`,
+      });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      res.status(400).json({ error: 'New password and confirmation do not match.' });
+      return;
+    }
+
+    const nextVer = passcodeVersion + 1;
+    const passwordSalt = crypto.randomBytes(16).toString('hex');
+    const passwordHash = hashSecret(newPassword, passwordSalt);
+
+    let recoverySalt = activeAdminLock.recoverySalt;
+    let recoveryHash = activeAdminLock.recoveryHash;
+    if (newRecoveryWord.trim().length >= RECOVERY_WORD_MIN_LEN) {
+      const norm = normalizeRecoveryWord(newRecoveryWord);
+      if (norm.length <= RECOVERY_WORD_MAX_LEN) {
+        recoverySalt = crypto.randomBytes(16).toString('hex');
+        recoveryHash = hashSecret(norm, recoverySalt);
+      }
+    }
+
+    activeAdminLock = {
+      enabled: true,
+      passwordSalt,
+      passwordHash,
+      recoverySalt,
+      recoveryHash,
+      updatedAt: now,
+      version: nextVer,
+    };
+    passcodeVersion = nextVer;
+    saveAdminLockRecord(activeAdminLock);
+
+    appendAudit({
+      actorUid: 'dana-admin',
+      actorEmail: 'management@officialdanamusic.online',
+      actorRole: 'super_admin',
+      action: 'RECOVER_RESET_ADMIN_PASSWORD',
+      targetCollection: 'admin_security',
+      targetId: 'admin_lock',
+      details: { enabled: true },
+    });
+
+    const { token, expiresAt } = signAdminToken();
+    res.json({
+      recovered: true,
+      lockEnabled: true,
+      hasPassword: true,
+      hasRecoveryWord: true,
+      token,
+      expiresAt,
+      passcodeUpdatedAt: now,
     });
   });
 
@@ -1955,112 +2125,215 @@ async function startServer() {
     res.json({
       authenticated: true,
       role: payload.role,
+      lockEnabled: activeAdminLock.enabled,
+      hasPassword: Boolean(activeAdminLock.passwordHash),
+      hasRecoveryWord: Boolean(activeAdminLock.recoveryHash),
       expiresAt: new Date(payload.exp).toISOString(),
-      passcodeUpdatedAt: activePasscodeRecord.updatedAt,
+      passcodeUpdatedAt: activeAdminLock.updatedAt,
     });
   });
 
-  app.post('/api/admin/change-passcode', requireAdminAuth, (req: Request, res: Response) => {
-    const action = typeof req.body?.action === 'string' ? req.body.action : 'change';
-    const envCode = (process.env.ADMIN_PASSCODE || '').trim();
-    const currentEnvFp = fingerprintEnvPasscode(PASSCODE_REGEX.test(envCode) ? envCode : '');
+  app.post('/api/admin/lock-settings', requireAdminAuth, (req: Request, res: Response) => {
+    const action = typeof req.body?.action === 'string' ? req.body.action : 'set';
+    const now = new Date().toISOString();
 
-    if (action === 'reset_default') {
+    if (action === 'clear') {
       const nextVer = passcodeVersion + 1;
-      const defaultRecord: PasscodeRecord = {
-        ...DEFAULT_PASSCODE_RECORD,
-        updatedAt: new Date().toISOString(),
-        source: 'default',
-        envFingerprint: currentEnvFp,
+      activeAdminLock = {
+        enabled: false,
+        updatedAt: now,
         version: nextVer,
       };
-      activePasscodeRecord = defaultRecord;
       passcodeVersion = nextVer;
-      savePasscodeRecord(defaultRecord);
+      saveAdminLockRecord(activeAdminLock);
 
       appendAudit({
         actorUid: 'dana-admin',
         actorEmail: 'management@officialdanamusic.online',
         actorRole: 'super_admin',
-        action: 'RESET_ADMIN_PASSCODE',
+        action: 'CLEAR_ADMIN_PASSWORD',
         targetCollection: 'admin_security',
-        targetId: 'vault_lock',
-        details: { source: 'default' },
+        targetId: 'admin_lock',
+        details: { enabled: false },
       });
 
       const { token, expiresAt } = signAdminToken();
       res.json({
         updated: true,
+        lockEnabled: false,
+        hasPassword: false,
+        hasRecoveryWord: false,
         token,
         expiresAt,
-        passcodeUpdatedAt: defaultRecord.updatedAt,
+        passcodeUpdatedAt: now,
       });
       return;
     }
 
-    const currentPasscode =
-      typeof req.body?.currentPasscode === 'string'
-        ? req.body.currentPasscode.replace(/\D/g, '')
-        : '';
-    const newPasscode =
-      typeof req.body?.newPasscode === 'string' ? req.body.newPasscode.replace(/\D/g, '') : '';
-    const confirmPasscode =
-      typeof req.body?.confirmPasscode === 'string'
-        ? req.body.confirmPasscode.replace(/\D/g, '')
-        : '';
+    if (action === 'disable') {
+      const nextVer = passcodeVersion + 1;
+      activeAdminLock = {
+        ...activeAdminLock,
+        enabled: false,
+        updatedAt: now,
+        version: nextVer,
+      };
+      passcodeVersion = nextVer;
+      saveAdminLockRecord(activeAdminLock);
 
-    // Verify currentPasscode only if caller supplied one; active Bearer adminToken already proves authorization
-    if (currentPasscode.length > 0) {
-      if (!PASSCODE_REGEX.test(currentPasscode)) {
-        res.status(400).json({ error: 'Current passcode must be exactly 8 numeric digits.' });
-        return;
-      }
-      if (!verifyPasscodeAgainstActive(currentPasscode)) {
-        res.status(401).json({ error: 'Current 8-digit passcode is incorrect.' });
-        return;
-      }
-    }
+      appendAudit({
+        actorUid: 'dana-admin',
+        actorEmail: 'management@officialdanamusic.online',
+        actorRole: 'super_admin',
+        action: 'DISABLE_ADMIN_LOCK',
+        targetCollection: 'admin_security',
+        targetId: 'admin_lock',
+        details: { enabled: false },
+      });
 
-    if (!PASSCODE_REGEX.test(newPasscode)) {
-      res.status(400).json({ error: 'New passcode must be exactly 8 numeric digits (0–9).' });
+      const { token, expiresAt } = signAdminToken();
+      res.json({
+        updated: true,
+        lockEnabled: false,
+        hasPassword: Boolean(activeAdminLock.passwordHash),
+        hasRecoveryWord: Boolean(activeAdminLock.recoveryHash),
+        token,
+        expiresAt,
+        passcodeUpdatedAt: now,
+      });
       return;
     }
-    if (newPasscode !== confirmPasscode) {
-      res.status(400).json({ error: 'New passcode and confirmation do not match.' });
+
+    if (action === 'enable') {
+      if (!activeAdminLock.passwordHash || !activeAdminLock.recoveryHash) {
+        res.status(400).json({
+          error: 'Please set an admin password and recovery word first before turning lock ON.',
+        });
+        return;
+      }
+      const nextVer = passcodeVersion + 1;
+      activeAdminLock = {
+        ...activeAdminLock,
+        enabled: true,
+        updatedAt: now,
+        version: nextVer,
+      };
+      passcodeVersion = nextVer;
+      saveAdminLockRecord(activeAdminLock);
+
+      appendAudit({
+        actorUid: 'dana-admin',
+        actorEmail: 'management@officialdanamusic.online',
+        actorRole: 'super_admin',
+        action: 'ENABLE_ADMIN_LOCK',
+        targetCollection: 'admin_security',
+        targetId: 'admin_lock',
+        details: { enabled: true },
+      });
+
+      const { token, expiresAt } = signAdminToken();
+      res.json({
+        updated: true,
+        lockEnabled: true,
+        hasPassword: true,
+        hasRecoveryWord: true,
+        token,
+        expiresAt,
+        passcodeUpdatedAt: now,
+      });
+      return;
+    }
+
+    // action === 'set' (set or reset password + recovery word)
+    const password =
+      typeof req.body?.password === 'string'
+        ? req.body.password
+        : typeof req.body?.newPasscode === 'string'
+        ? req.body.newPasscode
+        : '';
+    const confirmPassword =
+      typeof req.body?.confirmPassword === 'string'
+        ? req.body.confirmPassword
+        : typeof req.body?.confirmPasscode === 'string'
+        ? req.body.confirmPasscode
+        : '';
+    const recoveryWordRaw =
+      typeof req.body?.recoveryWord === 'string' ? req.body.recoveryWord : '';
+    const normalizedRecovery = normalizeRecoveryWord(recoveryWordRaw);
+
+    if (password.length < ADMIN_PASSWORD_MIN_LEN || password.length > ADMIN_PASSWORD_MAX_LEN) {
+      res.status(400).json({
+        error: `Admin password must be between ${ADMIN_PASSWORD_MIN_LEN} and ${ADMIN_PASSWORD_MAX_LEN} characters.`,
+      });
+      return;
+    }
+    if (password !== confirmPassword) {
+      res.status(400).json({ error: 'Password and confirmation password do not match.' });
+      return;
+    }
+
+    const hasExistingRecovery = Boolean(activeAdminLock.recoverySalt && activeAdminLock.recoveryHash);
+    if (!hasExistingRecovery && normalizedRecovery.length < RECOVERY_WORD_MIN_LEN) {
+      res.status(400).json({
+        error: `Please enter a recovery word (at least ${RECOVERY_WORD_MIN_LEN} characters) so you can recover access if needed.`,
+      });
+      return;
+    }
+    if (normalizedRecovery.length > 0 && normalizedRecovery.length < RECOVERY_WORD_MIN_LEN) {
+      res.status(400).json({
+        error: `Recovery word must be at least ${RECOVERY_WORD_MIN_LEN} characters.`,
+      });
+      return;
+    }
+    if (normalizedRecovery.length > RECOVERY_WORD_MAX_LEN) {
+      res.status(400).json({
+        error: `Recovery word cannot exceed ${RECOVERY_WORD_MAX_LEN} characters.`,
+      });
       return;
     }
 
     const nextVer = passcodeVersion + 1;
-    const newSalt = crypto.randomBytes(16).toString('hex');
-    const updatedRecord: PasscodeRecord = {
-      salt: newSalt,
-      hash: hashSecret(newPasscode, newSalt),
-      updatedAt: new Date().toISOString(),
-      source: 'custom',
-      envFingerprint: currentEnvFp,
+    const passwordSalt = crypto.randomBytes(16).toString('hex');
+    const passwordHash = hashSecret(password, passwordSalt);
+
+    let recoverySalt = activeAdminLock.recoverySalt;
+    let recoveryHash = activeAdminLock.recoveryHash;
+    if (normalizedRecovery.length >= RECOVERY_WORD_MIN_LEN) {
+      recoverySalt = crypto.randomBytes(16).toString('hex');
+      recoveryHash = hashSecret(normalizedRecovery, recoverySalt);
+    }
+
+    activeAdminLock = {
+      enabled: true,
+      passwordSalt,
+      passwordHash,
+      recoverySalt,
+      recoveryHash,
+      updatedAt: now,
       version: nextVer,
     };
-    activePasscodeRecord = updatedRecord;
     passcodeVersion = nextVer;
-    savePasscodeRecord(updatedRecord);
+    saveAdminLockRecord(activeAdminLock);
 
     appendAudit({
       actorUid: 'dana-admin',
       actorEmail: 'management@officialdanamusic.online',
       actorRole: 'super_admin',
-      action: 'CHANGE_ADMIN_PASSCODE',
+      action: 'SET_ADMIN_PASSWORD',
       targetCollection: 'admin_security',
-      targetId: 'vault_lock',
-      details: { source: 'custom' },
+      targetId: 'admin_lock',
+      details: { enabled: true },
     });
 
     const { token, expiresAt } = signAdminToken();
-
     res.json({
       updated: true,
+      lockEnabled: true,
+      hasPassword: true,
+      hasRecoveryWord: true,
       token,
       expiresAt,
-      passcodeUpdatedAt: updatedRecord.updatedAt,
+      passcodeUpdatedAt: now,
     });
   });
 
@@ -2128,7 +2401,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(
-      `DANA Official server (officialdanamusic.online) listening on http://0.0.0.0:${PORT} [vault=${activePasscodeRecord.source || 'default'} v${passcodeVersion}]`
+      `DANA Official server (officialdanamusic.online) listening on http://0.0.0.0:${PORT} [adminLock=${activeAdminLock.enabled ? 'ON' : 'OFF'} v${passcodeVersion}]`
     );
   });
 }

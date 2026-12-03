@@ -31,7 +31,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   onExitToSite,
   children,
 }) => {
-  const { lockAdminConsole } = useAuth();
+  const { lockAdminConsole, adminLockEnabled } = useAuth();
   const { copyItems, inquiries, orders, shows, releases, offers, members, merchItems } = useDatabase();
 
   const pendingCopy = copyItems.filter((c) => c.status === 'pending').length;
@@ -55,10 +55,17 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     { label: 'Audit Trail', subroute: 'audit', icon: Clock },
   ];
 
+  const handleLockOrExit = async () => {
+    await lockAdminConsole();
+    if (!adminLockEnabled && onExitToSite) {
+      onExitToSite();
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#0B0C10] text-[#F5F5F7] font-sans flex flex-col">
       {/* Admin Top Navigation */}
-      <header className="border-b border-[#2A2E3D] bg-[#14161D] px-6 py-3 flex items-center justify-between">
+      <header className="border-b border-[#2A2E3D] bg-[#14161D] px-6 py-3 flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center space-x-3">
           <div className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-400 font-mono text-xs font-bold border border-amber-500/30">
             REAL-TIME OPS CONSOLE
@@ -76,13 +83,23 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
               <span>View Public Site</span>
             </button>
           )}
-          <span className="text-emerald-400 font-mono hidden sm:inline">Passcode Unlocked</span>
           <button
-            onClick={lockAdminConsole}
+            type="button"
+            onClick={() => navigateAdmin('settings')}
+            className={`font-mono hidden sm:inline px-2.5 py-1 rounded border transition-colors ${
+              adminLockEnabled
+                ? 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10'
+                : 'text-amber-300 border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20'
+            }`}
+          >
+            {adminLockEnabled ? 'Password Lock: ON' : 'Password Lock: OFF'}
+          </button>
+          <button
+            onClick={handleLockOrExit}
             className="px-3 py-1.5 rounded bg-[#1F222E] hover:bg-red-950/40 text-gray-300 hover:text-red-400 border border-[#2A2E3D] transition-colors flex items-center space-x-1"
           >
             <LogOut className="w-3.5 h-3.5" />
-            <span>Lock Console</span>
+            <span>{adminLockEnabled ? 'Lock Console' : 'Exit Console'}</span>
           </button>
         </div>
       </header>
