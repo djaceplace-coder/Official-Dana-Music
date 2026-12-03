@@ -18,15 +18,17 @@ export const NewsDetailPage: React.FC<NewsDetailPageProps> = ({
 }) => {
   const { newsPosts } = useDatabase();
 
+  const tags = Array.isArray(post.tags) ? post.tags : [];
+
   const relatedPosts = newsPosts
-    .filter((p) => p.id !== post.id && p.tags.some((t) => post.tags.includes(t)))
+    .filter((p) => p.id !== post.id && Array.isArray(p.tags) && p.tags.some((t) => tags.includes(t)))
     .slice(0, 2);
 
   return (
     <div className="space-y-10 pb-16 max-w-3xl mx-auto">
       <SEOHead
         title={post.title}
-        description={post.body.slice(0, 150)}
+        description={(post.body || '').slice(0, 150)}
         canonicalPath={`/news/${post.slug}`}
         ogImage={resolveArtistImage(post.heroImageUrl, 1)}
       />
@@ -54,7 +56,7 @@ export const NewsDetailPage: React.FC<NewsDetailPageProps> = ({
           </h1>
 
           <div className="flex flex-wrap gap-1.5 pt-1">
-            {post.tags.map((tag) => (
+            {tags.map((tag) => (
               <span
                 key={tag}
                 className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)]"

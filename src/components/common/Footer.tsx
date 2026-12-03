@@ -9,6 +9,14 @@ interface FooterProps {
 export const Footer: React.FC<FooterProps> = ({ navigate }) => {
   const { siteSettings } = useDatabase();
 
+  const handleLinkClick = (e: React.MouseEvent<HTMLAnchorElement>, route: string) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+      return;
+    }
+    e.preventDefault();
+    navigate(route);
+  };
+
   return (
     <footer className="border-t border-[var(--border-subtle)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] mt-20">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14">
@@ -122,29 +130,49 @@ export const Footer: React.FC<FooterProps> = ({ navigate }) => {
             </h4>
             <ul className="space-y-2 text-xs">
               <li>
-                <button onClick={() => navigate('/music')} className="hover:text-[var(--text-primary)]">
+                <a
+                  href="/music"
+                  onClick={(e) => handleLinkClick(e, '/music')}
+                  className="hover:text-[var(--text-primary)]"
+                >
                   Complete Discography
-                </button>
+                </a>
               </li>
               <li>
-                <button onClick={() => navigate('/music/listen')} className="hover:text-[var(--text-primary)]">
+                <a
+                  href="/music/listen"
+                  onClick={(e) => handleLinkClick(e, '/music/listen')}
+                  className="hover:text-[var(--text-primary)]"
+                >
                   Official Listen Hub
-                </button>
+                </a>
               </li>
               <li>
-                <button onClick={() => navigate('/tour')} className="hover:text-[var(--text-primary)]">
+                <a
+                  href="/tour"
+                  onClick={(e) => handleLinkClick(e, '/tour')}
+                  className="hover:text-[var(--text-primary)]"
+                >
                   Tour &amp; City Hubs
-                </button>
+                </a>
               </li>
               <li>
-                <button onClick={() => navigate('/tour/archive')} className="hover:text-[var(--text-primary)]">
+                <a
+                  href="/tour/archive"
+                  onClick={(e) => handleLinkClick(e, '/tour/archive')}
+                  className="hover:text-[var(--text-primary)]"
+                >
                   200+ Shows Archive
-                </button>
+                </a>
               </li>
               <li>
-                <button onClick={() => navigate('/merch')} className="hover:text-[var(--text-primary)]">
+                <a
+                  href="/merch"
+                  onClick={(e) => handleLinkClick(e, '/merch')}
+                  className="hover:text-[var(--text-primary)]"
+                >
                   Vinyl &amp; Merch Store
-                </button>
+                </a>
               </li>
             </ul>
           </div>
@@ -156,29 +184,49 @@ export const Footer: React.FC<FooterProps> = ({ navigate }) => {
             </h4>
             <ul className="space-y-2 text-xs">
               <li>
-                <button onClick={() => navigate('/fan-club')} className="hover:text-[var(--text-primary)]">
+                <a
+                  href="/fan-club"
+                  onClick={(e) => handleLinkClick(e, '/fan-club')}
+                  className="hover:text-[var(--text-primary)]"
+                >
                   Diary Club Membership
-                </button>
+                </a>
               </li>
               <li>
-                <button onClick={() => navigate('/about')} className="hover:text-[var(--text-primary)]">
+                <a
+                  href="/about"
+                  onClick={(e) => handleLinkClick(e, '/about')}
+                  className="hover:text-[var(--text-primary)]"
+                >
                   Biography &amp; Songwriting Credits
-                </button>
+                </a>
               </li>
               <li>
-                <button onClick={() => navigate('/media')} className="hover:text-[var(--text-primary)]">
+                <a
+                  href="/media"
+                  onClick={(e) => handleLinkClick(e, '/media')}
+                  className="hover:text-[var(--text-primary)]"
+                >
                   Photos &amp; Media Hub
-                </button>
+                </a>
               </li>
               <li>
-                <button onClick={() => navigate('/media/press-kit')} className="hover:text-[var(--text-primary)]">
+                <a
+                  href="/media/press-kit"
+                  onClick={(e) => handleLinkClick(e, '/media/press-kit')}
+                  className="hover:text-[var(--text-primary)]"
+                >
                   Official Press Kit (EPK)
-                </button>
+                </a>
               </li>
               <li>
-                <button onClick={() => navigate('/news')} className="hover:text-[var(--text-primary)]">
+                <a
+                  href="/news"
+                  onClick={(e) => handleLinkClick(e, '/news')}
+                  className="hover:text-[var(--text-primary)]"
+                >
                   News &amp; Dispatches
-                </button>
+                </a>
               </li>
             </ul>
           </div>
@@ -190,29 +238,49 @@ export const Footer: React.FC<FooterProps> = ({ navigate }) => {
             </h4>
             <ul className="space-y-2 text-xs">
               <li>
-                <button onClick={() => navigate('/faq')} className="hover:text-[var(--text-primary)]">
+                <a
+                  href="/faq"
+                  onClick={(e) => handleLinkClick(e, '/faq')}
+                  className="hover:text-[var(--text-primary)]"
+                >
                   FAQ &amp; Help
-                </button>
+                </a>
               </li>
               <li>
-                <button onClick={() => navigate('/contact')} className="hover:text-[var(--text-primary)]">
+                <a
+                  href="/contact"
+                  onClick={(e) => handleLinkClick(e, '/contact')}
+                  className="hover:text-[var(--text-primary)]"
+                >
                   Contact, Press &amp; Booking
-                </button>
+                </a>
               </li>
               <li>
-                <button onClick={() => navigate('/privacy')} className="hover:text-[var(--text-primary)]">
+                <a
+                  href="/privacy"
+                  onClick={(e) => handleLinkClick(e, '/privacy')}
+                  className="hover:text-[var(--text-primary)]"
+                >
                   Privacy Policy
-                </button>
+                </a>
               </li>
               <li>
-                <button onClick={() => navigate('/terms')} className="hover:text-[var(--text-primary)]">
+                <a
+                  href="/terms"
+                  onClick={(e) => handleLinkClick(e, '/terms')}
+                  className="hover:text-[var(--text-primary)]"
+                >
                   Terms of Use
-                </button>
+                </a>
               </li>
               <li>
-                <button onClick={() => navigate('/age-policy')} className="hover:text-[var(--text-primary)]">
+                <a
+                  href="/age-policy"
+                  onClick={(e) => handleLinkClick(e, '/age-policy')}
+                  className="hover:text-[var(--text-primary)]"
+                >
                   Explicit Content &amp; Age Policy
-                </button>
+                </a>
               </li>
             </ul>
           </div>
@@ -221,19 +289,29 @@ export const Footer: React.FC<FooterProps> = ({ navigate }) => {
         <div className="mt-12 pt-8 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row justify-between items-center gap-4 text-xs text-[var(--text-muted)]">
           <p>{siteSettings.footerText}</p>
           <div className="flex items-center gap-4">
-            <button onClick={() => navigate('/cookies')} className="hover:text-[var(--text-secondary)]">
+            <a
+              href="/cookies"
+              onClick={(e) => handleLinkClick(e, '/cookies')}
+              className="hover:text-[var(--text-secondary)]"
+            >
               Cookie Settings
-            </button>
-            <button onClick={() => navigate('/accessibility')} className="hover:text-[var(--text-secondary)]">
+            </a>
+            <a
+              href="/accessibility"
+              onClick={(e) => handleLinkClick(e, '/accessibility')}
+              className="hover:text-[var(--text-secondary)]"
+            >
               Accessibility
-            </button>
-            <button
-              onClick={() => navigate('/admin')}
+            </a>
+            <a
+              href="/admin"
+              rel="nofollow"
+              onClick={(e) => handleLinkClick(e, '/admin')}
               className="inline-flex items-center gap-1 hover:text-[var(--accent)] transition-colors"
             >
               <Shield className="w-3 h-3" />
               <span>Management</span>
-            </button>
+            </a>
           </div>
         </div>
       </div>

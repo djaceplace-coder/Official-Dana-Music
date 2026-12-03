@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>DANA Official — Redirecting...</title>
+    <script>
+      (function () {
+        var l = window.location;
+        var fullPath = l.pathname + l.search + l.hash;
+        try {
+          sessionStorage.setItem('__dana_spa_redirect', fullPath);
+        } catch (e) {}
+        l.replace(l.protocol + '//' + l.host + '/?__spa=' + encodeURIComponent(fullPath));
+      })();
+    </script>
+  </head>
+  <body style="background:#0c0a09;color:#f7f3ec;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;">
+    <noscript>
+      <p>Redirecting to <a href="/" style="color:#e05a33;">officialdanamusic.online</a>...</p>
+    </noscript>
+  </body>
+</html>

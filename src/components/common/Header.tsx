@@ -16,8 +16,9 @@ export const Header: React.FC<HeaderProps> = ({ currentRoute, navigate }) => {
     { label: 'Music', route: '/music' },
     { label: 'Tour', route: '/tour' },
     { label: 'Diary Club', route: '/fan-club' },
-    { label: 'About', route: '/about' },
     { label: 'Merch', route: '/merch' },
+    { label: 'News', route: '/news' },
+    { label: 'About', route: '/about' },
   ];
 
   const handleNav = (route: string) => {
@@ -25,12 +26,21 @@ export const Header: React.FC<HeaderProps> = ({ currentRoute, navigate }) => {
     setMobileMenuOpen(false);
   };
 
+  const handleLinkClick = (e: React.MouseEvent<HTMLAnchorElement>, route: string) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+      return;
+    }
+    e.preventDefault();
+    handleNav(route);
+  };
+
   return (
     <header className="sticky top-0 z-40 w-full border-b border-[var(--border-subtle)] bg-[var(--bg-glass)] backdrop-blur-xl transition-colors">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
         {/* Zone 1: Editorial Wordmark */}
-        <button
-          onClick={() => handleNav('/')}
+        <a
+          href="/"
+          onClick={(e) => handleLinkClick(e, '/')}
           className="flex items-baseline gap-2.5 text-left group focus:outline-none shrink-0"
           aria-label="DANA Official Home"
         >
@@ -40,18 +50,19 @@ export const Header: React.FC<HeaderProps> = ({ currentRoute, navigate }) => {
           <span className="hidden sm:inline text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--text-muted)] whitespace-nowrap">
             Biel/Bienne · CH
           </span>
-        </button>
+        </a>
 
-        {/* Zone 2: Primary Navigation (5 items) */}
-        <nav aria-label="Main navigation" className="hidden md:flex items-center gap-7">
+        {/* Zone 2: Primary Navigation (6 crawlable sitelink sections) */}
+        <nav aria-label="Main navigation" className="hidden md:flex items-center gap-6">
           {navItems.map((item) => {
             const isActive =
               currentRoute === item.route ||
               (item.route !== '/' && currentRoute.startsWith(item.route));
             return (
-              <button
+              <a
                 key={item.route}
-                onClick={() => handleNav(item.route)}
+                href={item.route}
+                onClick={(e) => handleLinkClick(e, item.route)}
                 data-active={isActive}
                 className={`fx-nav-link py-1 text-sm font-medium whitespace-nowrap transition-colors ${
                   isActive
@@ -60,7 +71,7 @@ export const Header: React.FC<HeaderProps> = ({ currentRoute, navigate }) => {
                 }`}
               >
                 {item.label}
-              </button>
+              </a>
             );
           })}
         </nav>
@@ -72,23 +83,26 @@ export const Header: React.FC<HeaderProps> = ({ currentRoute, navigate }) => {
           </div>
 
           {currentUser ? (
-            <button
-              onClick={() => handleNav('/account')}
+            <a
+              href="/account"
+              onClick={(e) => handleLinkClick(e, '/account')}
               className="fx-tactile inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--accent)] whitespace-nowrap shrink-0"
             >
               <UserIcon className="w-3.5 h-3.5 text-[var(--accent)]" />
               <span>Diary Hub</span>
-            </button>
+            </a>
           ) : (
-            <button
-              onClick={() => handleNav('/signup')}
+            <a
+              href="/signup"
+              onClick={(e) => handleLinkClick(e, '/signup')}
               className="fx-tactile px-4 py-2 text-xs font-semibold rounded-lg bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] whitespace-nowrap shrink-0"
             >
               Join Diary Club
-            </button>
+            </a>
           )}
 
           <button
+            type="button"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             aria-label="Toggle Menu"
             aria-expanded={mobileMenuOpen}
@@ -106,16 +120,16 @@ export const Header: React.FC<HeaderProps> = ({ currentRoute, navigate }) => {
             {[
               ...navItems,
               { label: 'Media & Press', route: '/media' },
-              { label: 'News', route: '/news' },
               { label: 'Contact', route: '/contact' },
             ].map((item) => {
               const isActive =
                 currentRoute === item.route ||
                 (item.route !== '/' && currentRoute.startsWith(item.route));
               return (
-                <button
+                <a
                   key={item.route}
-                  onClick={() => handleNav(item.route)}
+                  href={item.route}
+                  onClick={(e) => handleLinkClick(e, item.route)}
                   className={`block w-full text-left px-3 py-2.5 text-sm font-medium rounded-lg ${
                     isActive
                       ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
@@ -123,7 +137,7 @@ export const Header: React.FC<HeaderProps> = ({ currentRoute, navigate }) => {
                   }`}
                 >
                   {item.label}
-                </button>
+                </a>
               );
             })}
           </div>
@@ -131,12 +145,13 @@ export const Header: React.FC<HeaderProps> = ({ currentRoute, navigate }) => {
           <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3">
             <AdaptiveToolbar />
             {!currentUser && (
-              <button
-                onClick={() => handleNav('/signin')}
+              <a
+                href="/signin"
+                onClick={(e) => handleLinkClick(e, '/signin')}
                 className="text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] whitespace-nowrap"
               >
                 Member Sign In
-              </button>
+              </a>
             )}
           </div>
         </div>

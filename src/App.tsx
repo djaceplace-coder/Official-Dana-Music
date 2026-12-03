@@ -74,9 +74,16 @@ function normalizePath(path: string): string {
   return cleaned.length > 1 && cleaned.endsWith('/') ? cleaned.slice(0, -1) : cleaned;
 }
 
+function parseAdminSubroute(path: string): string {
+  const norm = normalizePath(path);
+  if (norm === '/admin') return 'overview';
+  const seg = norm.replace(/^\/admin\//, '').split('/')[0] || 'overview';
+  return VALID_ADMIN_SUBROUTES.has(seg) ? seg : 'overview';
+}
+
 function AppContent() {
   const { isAdmin, adminLockEnabled, adminLockLoaded, openAdminIfUnlocked, atmosphere } = useAuth();
-  const { releases, shows, cities, newsPosts, siteSettings } = useDatabase();
+  const { releases, shows, cities, newsPosts, siteSettings, loading: dbLoading } = useDatabase();
 
   const [currentRoute, setCurrentRoute] = useState<string>(() =>
     normalizePath(window.location.pathname || '/')
@@ -85,20 +92,16 @@ function AppContent() {
   const [selectedRelease, setSelectedRelease] = useState<Release | null>(null);
   const [selectedShow, setSelectedShow] = useState<Show | null>(null);
   const [selectedNewsPost, setSelectedNewsPost] = useState<NewsPost | null>(null);
-  const [adminSubroute, setAdminSubroute] = useState<string>(() => {
-    const seg = normalizePath(window.location.pathname || '/').replace(/^\/admin\/?/, '');
-    return VALID_ADMIN_SUBROUTES.has(seg) ? seg : 'overview';
-  });
+  const [adminSubroute, setAdminSubroute] = useState<string>(() =>
+    parseAdminSubroute(window.location.pathname || '/')
+  );
 
   useEffect(() => {
     const handlePopState = () => {
       const next = normalizePath(window.location.pathname || '/');
       setCurrentRoute(next);
-      if (next.startsWith('/admin/')) {
-        const sub = next.replace(/^\/admin\//, '');
-        if (VALID_ADMIN_SUBROUTES.has(sub)) {
-          setAdminSubroute(sub);
-        }
+      if (next === '/admin' || next.startsWith('/admin/')) {
+        setAdminSubroute(parseAdminSubroute(next));
       }
     };
     window.addEventListener('popstate', handlePopState);
@@ -135,12 +138,16 @@ function AppContent() {
     const normalized = normalizePath(route);
     window.history.pushState({}, '', normalized);
     setCurrentRoute(normalized);
+    if (normalized === '/admin' || normalized.startsWith('/admin/')) {
+      setAdminSubroute(parseAdminSubroute(normalized));
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const navigateAdmin = (sub: string) => {
-    setAdminSubroute(sub);
-    const targetPath = sub === 'overview' ? '/admin' : `/admin/${sub}`;
+    const safeSub = VALID_ADMIN_SUBROUTES.has(sub) ? sub : 'overview';
+    setAdminSubroute(safeSub);
+    const targetPath = safeSub === 'overview' ? '/admin' : `/admin/${safeSub}`;
     if (normalizePath(window.location.pathname) !== targetPath) {
       window.history.pushState({}, '', targetPath);
       setCurrentRoute(targetPath);
@@ -259,6 +266,16 @@ function AppContent() {
     </div>
   );
 
+  const renderLoadingView = (label: string) =>
+    renderPublicShell(
+      <div className="py-24 flex flex-col items-center justify-center text-center space-y-3">
+        <div className="w-7 h-7 rounded-full border-2 border-[var(--accent)] border-t-transparent animate-spin" />
+        <p className="text-xs font-mono uppercase tracking-widest text-[var(--text-muted)]">
+          {label}
+        </p>
+      </div>
+    );
+
   if (currentRoute === '/music/latest') {
     const latest = releases[0];
     if (latest) {
@@ -277,8 +294,10 @@ function AppContent() {
     currentRoute !== '/music/listen' &&
     currentRoute !== '/music/latest'
   ) {
-    const slug = currentRoute.replace('/music/', '');
-    const found = releases.find((r) => r.slug === slug) || selectedRelease;
+    const slug = decodeURIComponent(currentRoute.replace('/music/', '').split('/')[0] || '');
+    const found =
+      releases.find((r) => r.slug.toLowerCase() === slug.toLowerCase() || r.id === slug) ||
+      (selectedRelease?.slug === slug ? selectedRelease : null);
     if (found) {
       return renderPublicShell(
         <ReleaseDetailPage
@@ -288,43 +307,80 @@ function AppContent() {
         />
       );
     }
-  }
-
-  if (currentRoute.startsWith('/tour/') && currentRoute.split('/').length === 4) {
-    const [, , , showId] = currentRoute.split('/');
-    const foundShow = shows.find((s) => s.id === showId) || selectedShow;
-    if (foundShow) {
-      return renderPublicShell(
-        <ShowDetailPage
-          show={foundShow}
-          onBack={() => navigate('/tour')}
-          navigate={navigate}
-        />
-      );
+    if (dbLoading) {
+      return renderLoadingView('Loading Release...');
     }
+    return renderPublicShell(
+      <MusicPage navigate={navigate} onSelectRelease={handleSelectRelease} />
+    );
   }
 
-  if (
-    currentRoute.startsWith('/tour/') &&
-    currentRoute !== '/tour/archive' &&
-    currentRoute.split('/').length === 3
-  ) {
-    const slug = currentRoute.replace('/tour/', '');
-    const foundCity = cities.find((c) => c.slug === slug);
-    if (foundCity) {
-      return renderPublicShell(
-        <CityPage
-          city={foundCity}
-          navigate={navigate}
-          onSelectShow={handleSelectShow}
-        />
+  if (currentRoute.startsWith('/tour/') && currentRoute !== '/tour/archive') {
+    const tourParts = currentRoute.replace(/^\/tour\//, '').split('/').filter(Boolean);
+    if (tourParts.length >= 2) {
+      const citySlug = decodeURIComponent(tourParts[0]);
+      const showId = decodeURIComponent(tourParts[1]);
+      const foundShow =
+        shows.find((s) => s.id === showId) ||
+        (selectedShow?.id === showId ? selectedShow : null);
+      if (foundShow) {
+        return renderPublicShell(
+          <ShowDetailPage
+            show={foundShow}
+            onBack={() => navigate('/tour')}
+            navigate={navigate}
+          />
+        );
+      }
+      if (dbLoading) {
+        return renderLoadingView('Loading Live Date...');
+      }
+      const fallbackCity = cities.find(
+        (c) => c.slug.toLowerCase() === citySlug.toLowerCase() || c.id === citySlug
       );
+      if (fallbackCity) {
+        return renderPublicShell(
+          <CityPage city={fallbackCity} navigate={navigate} onSelectShow={handleSelectShow} />
+        );
+      }
+      return renderPublicShell(<TourPage navigate={navigate} onSelectShow={handleSelectShow} />);
+    }
+
+    if (tourParts.length === 1) {
+      const slug = decodeURIComponent(tourParts[0]);
+      const foundCity = cities.find(
+        (c) =>
+          c.slug.toLowerCase() === slug.toLowerCase() ||
+          c.id === slug ||
+          c.slug.toLowerCase().startsWith(`${slug.toLowerCase()}-`)
+      );
+      if (foundCity) {
+        return renderPublicShell(
+          <CityPage city={foundCity} navigate={navigate} onSelectShow={handleSelectShow} />
+        );
+      }
+      const foundShowDirect = shows.find((s) => s.id === slug);
+      if (foundShowDirect) {
+        return renderPublicShell(
+          <ShowDetailPage
+            show={foundShowDirect}
+            onBack={() => navigate('/tour')}
+            navigate={navigate}
+          />
+        );
+      }
+      if (dbLoading) {
+        return renderLoadingView('Loading City Hub...');
+      }
+      return renderPublicShell(<TourPage navigate={navigate} onSelectShow={handleSelectShow} />);
     }
   }
 
   if (currentRoute.startsWith('/news/') && currentRoute !== '/news') {
-    const slug = currentRoute.replace('/news/', '');
-    const foundPost = newsPosts.find((p) => p.slug === slug) || selectedNewsPost;
+    const slug = decodeURIComponent(currentRoute.replace('/news/', '').split('/')[0] || '');
+    const foundPost =
+      newsPosts.find((p) => p.slug.toLowerCase() === slug.toLowerCase() || p.id === slug) ||
+      (selectedNewsPost?.slug === slug ? selectedNewsPost : null);
     if (foundPost) {
       return renderPublicShell(
         <NewsDetailPage
@@ -334,6 +390,10 @@ function AppContent() {
         />
       );
     }
+    if (dbLoading) {
+      return renderLoadingView('Loading Dispatch...');
+    }
+    return renderPublicShell(<NewsPage onSelectPost={handleSelectNewsPost} />);
   }
 
   let pageNode: React.ReactNode = (
@@ -356,15 +416,10 @@ function AppContent() {
     );
   } else if (currentRoute === '/about') {
     pageNode = <AboutPage />;
-  } else if (
-    currentRoute === '/media' ||
-    currentRoute === '/media/photos' ||
-    currentRoute === '/media/videos' ||
-    currentRoute === '/media/interviews'
-  ) {
-    pageNode = <MediaHubPage navigate={navigate} />;
   } else if (currentRoute === '/media/press-kit') {
     pageNode = <PressKitPage onBack={() => navigate('/media')} navigate={navigate} />;
+  } else if (currentRoute === '/media' || currentRoute.startsWith('/media/')) {
+    pageNode = <MediaHubPage navigate={navigate} />;
   } else if (currentRoute === '/merch') {
     pageNode = <MerchPage navigate={navigate} />;
   } else if (currentRoute === '/news') {

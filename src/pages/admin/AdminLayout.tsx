@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useDatabase } from '../../context/DatabaseContext';
+import { SEOHead } from '../../components/common/SEOHead';
 
 interface AdminLayoutProps {
   currentSubroute: string;
@@ -64,6 +65,11 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
 
   return (
     <div className="min-h-screen bg-[#0B0C10] text-[#F5F5F7] font-sans flex flex-col">
+      <SEOHead
+        title="Management Console — DANA"
+        canonicalPath={currentSubroute === 'overview' ? '/admin' : `/admin/${currentSubroute}`}
+        noindex
+      />
       {/* Admin Top Navigation */}
       <header className="border-b border-[#2A2E3D] bg-[#14161D] px-6 py-3 flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center space-x-3">
