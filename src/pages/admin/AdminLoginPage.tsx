@@ -130,14 +130,23 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
               <input
                 ref={inputRef}
                 id="admin-passcode-input"
+                name="dana-vault-passcode"
                 type={showPasscode ? 'text' : 'password'}
                 inputMode="numeric"
-                autoComplete="one-time-code"
+                autoComplete="new-password"
+                data-lpignore="true"
+                data-form-type="other"
+                spellCheck={false}
                 maxLength={PASSCODE_LENGTH}
                 aria-label="8-digit admin passcode"
                 placeholder="••••••••"
                 value={passcode}
                 onChange={(e) => handlePasscodeChange(e.target.value)}
+                onPaste={(e) => {
+                  e.preventDefault();
+                  const pasted = e.clipboardData.getData('text');
+                  handlePasscodeChange(pasted);
+                }}
                 autoFocus
                 className="w-full h-13 pl-4 pr-12 text-center font-mono text-xl font-bold tracking-[0.45em] rounded-xl bg-[#1F1B18] border border-white/15 text-white placeholder:text-stone-600 focus:outline-none focus:border-[#e05a33] focus:ring-1 focus:ring-[#e05a33] transition-colors"
               />

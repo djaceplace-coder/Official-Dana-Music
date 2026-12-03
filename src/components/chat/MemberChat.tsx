@@ -17,7 +17,7 @@ import {
   doc,
   setDoc,
 } from 'firebase/firestore';
-import { db } from '../../firebase/config';
+import { auth, db } from '../../firebase/config';
 import { useAuth } from '../../context/AuthContext';
 import { useDatabase } from '../../context/DatabaseContext';
 import { ChatMediaAttachment, Message } from '../../types/database';
@@ -40,7 +40,7 @@ const mergeUniqueSorted = (existing: Message[], incoming: Message[]): Message[] 
 
 export const MemberChat: React.FC = () => {
   const { currentUser, memberProfile, fanToken } = useAuth();
-  const { conversations } = useDatabase();
+  const { conversations, isLiveConnected } = useDatabase();
 
   const [messages, setMessages] = useState<Message[]>([]);
   const [localConv, setLocalConv] = useState<typeof conversations[number] | null>(null);
@@ -100,37 +100,40 @@ export const MemberChat: React.FC = () => {
       loadServerMessages();
     }
 
-    const q = query(
-      collection(db, 'conversations', activeConv.id, 'messages'),
-      orderBy('createdAt', 'asc')
-    );
+    let unsub: (() => void) | null = null;
+    if (isLiveConnected && auth.currentUser) {
+      const q = query(
+        collection(db, 'conversations', activeConv.id, 'messages'),
+        orderBy('createdAt', 'asc')
+      );
 
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const items = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Message));
-        if (items.length > 0 || !fanToken) {
-          setMessages((prev) => mergeUniqueSorted(prev, items));
-        }
-        setTimeout(() => {
-          if (scrollRef.current) {
-            scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+      unsub = onSnapshot(
+        q,
+        (snap) => {
+          const items = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Message));
+          if (items.length > 0 || !fanToken) {
+            setMessages((prev) => mergeUniqueSorted(prev, items));
           }
-        }, 60);
-      },
-      (err) => {
-        console.warn('Chat messages listener warning:', err.message);
-      }
-    );
+          setTimeout(() => {
+            if (scrollRef.current) {
+              scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+            }
+          }, 60);
+        },
+        (err) => {
+          console.warn('Chat messages listener warning:', err.message);
+        }
+      );
+    }
 
     const poll = fanToken ? setInterval(loadServerMessages, 3500) : null;
 
     return () => {
       cancelled = true;
-      unsub();
+      if (unsub) unsub();
       if (poll) clearInterval(poll);
     };
-  }, [activeConv?.id, fanToken]);
+  }, [activeConv?.id, fanToken, isLiveConnected]);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     setMediaError('');

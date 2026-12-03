@@ -53,10 +53,11 @@ interface AuthContextType {
   signOut: () => Promise<void>;
   verifyAdminPasscode: (passcode: string) => Promise<void>;
   changeAdminPasscode: (
-    currentPasscode: string,
     newPasscode: string,
-    confirmPasscode: string
+    confirmPasscode: string,
+    currentPasscode?: string
   ) => Promise<void>;
+  resetAdminPasscodeToDefault: () => Promise<void>;
   lockAdminConsole: () => Promise<void>;
   updateMemberProfile: (updates: Partial<Member>) => Promise<void>;
 }
@@ -404,7 +405,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (data.confirmed18Plus) {
             setIs18PlusConfirmed(true);
           }
-          if (data.cityId && !selectedCityId) {
+          if (data.cityId && !localStorage.getItem('dana_selected_city')) {
             setSelectedCityId(data.cityId);
           }
           setRole(adminToken ? 'super_admin' : data.role || 'member');
@@ -418,7 +419,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
 
     return () => unsubMember();
-  }, [firebaseUser?.uid, serverUser, adminToken, selectedCityId]);
+  }, [firebaseUser?.uid, serverUser, adminToken]);
 
   const signInWithServer = async (cleanEmail: string, pass: string, rememberMe: boolean) => {
     const res = await apiFetchWithRetry('/api/auth/signin', {
@@ -642,12 +643,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const changeAdminPasscode = async (
-    currentPasscode: string,
     newPasscode: string,
-    confirmPasscode: string
+    confirmPasscode: string,
+    currentPasscode?: string
   ) => {
     if (!adminToken) {
       throw new Error('Admin session expired. Please unlock the console again.');
+    }
+    const payload: Record<string, string> = {
+      newPasscode: newPasscode.replace(/\D/g, ''),
+      confirmPasscode: confirmPasscode.replace(/\D/g, ''),
+    };
+    if (currentPasscode && currentPasscode.trim()) {
+      payload.currentPasscode = currentPasscode.replace(/\D/g, '');
     }
     const res = await apiFetchWithRetry('/api/admin/change-passcode', {
       method: 'POST',
@@ -655,7 +663,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         'Content-Type': 'application/json',
         Authorization: `Bearer ${adminToken}`,
       },
-      body: JSON.stringify({ currentPasscode, newPasscode, confirmPasscode }),
+      body: JSON.stringify(payload),
     });
     const data = (await res.json().catch(() => ({}))) as {
       updated?: boolean;
@@ -665,6 +673,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
     if (!res.ok || !data.updated || !data.token) {
       throw new Error(data.error || 'Could not update admin passcode.');
+    }
+    setAdminToken(data.token);
+    setAdminPasscodeUpdatedAt(data.passcodeUpdatedAt || new Date().toISOString());
+  };
+
+  const resetAdminPasscodeToDefault = async () => {
+    if (!adminToken) {
+      throw new Error('Admin session expired. Please unlock the console again.');
+    }
+    const res = await apiFetchWithRetry('/api/admin/change-passcode', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({ action: 'reset_default' }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      updated?: boolean;
+      token?: string;
+      passcodeUpdatedAt?: string;
+      error?: string;
+    };
+    if (!res.ok || !data.updated || !data.token) {
+      throw new Error(data.error || 'Could not reset admin passcode.');
     }
     setAdminToken(data.token);
     setAdminPasscodeUpdatedAt(data.passcodeUpdatedAt || new Date().toISOString());
@@ -779,6 +812,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signOut,
         verifyAdminPasscode,
         changeAdminPasscode,
+        resetAdminPasscodeToDefault,
         lockAdminConsole,
         updateMemberProfile,
       }}

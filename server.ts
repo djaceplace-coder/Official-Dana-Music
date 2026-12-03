@@ -130,6 +130,9 @@ interface PasscodeRecord {
   salt: string;
   hash: string;
   updatedAt: string;
+  source?: 'default' | 'env' | 'custom';
+  envFingerprint?: string;
+  version?: number;
 }
 
 interface StoredMemberProfile {
@@ -297,7 +300,15 @@ function verifySecret(candidate: string, salt: string, expectedHex: string): boo
   return crypto.timingSafeEqual(candidateBuf, storedBuf);
 }
 
+function fingerprintEnvPasscode(envCode: string): string {
+  return crypto.createHash('sha256').update(envCode).digest('hex');
+}
+
 function loadPasscodeRecord(): PasscodeRecord {
+  const envCode = (process.env.ADMIN_PASSCODE || '').trim();
+  const hasValidEnvCode = PASSCODE_REGEX.test(envCode);
+  const currentEnvFp = fingerprintEnvPasscode(hasValidEnvCode ? envCode : '');
+
   try {
     if (fs.existsSync(HASH_STORE_PATH)) {
       const raw = fs.readFileSync(HASH_STORE_PATH, 'utf8');
@@ -308,29 +319,45 @@ function loadPasscodeRecord(): PasscodeRecord {
         typeof parsed.hash === 'string' &&
         parsed.hash.length === 128
       ) {
-        return {
-          salt: parsed.salt,
-          hash: parsed.hash,
-          updatedAt:
-            typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
-        };
+        const storedFp = typeof parsed.envFingerprint === 'string' ? parsed.envFingerprint : undefined;
+        // Respect custom/saved passcode unless ADMIN_PASSCODE env secret explicitly changed
+        if (!hasValidEnvCode || !storedFp || storedFp === currentEnvFp) {
+          return {
+            salt: parsed.salt,
+            hash: parsed.hash,
+            updatedAt:
+              typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
+            source: parsed.source || 'custom',
+            envFingerprint: storedFp || currentEnvFp,
+            version: typeof parsed.version === 'number' && parsed.version >= 1 ? parsed.version : 1,
+          };
+        }
       }
     }
   } catch {
     // Fall back to env or default digest
   }
 
-  const envCode = (process.env.ADMIN_PASSCODE || '').trim();
-  if (PASSCODE_REGEX.test(envCode)) {
+  if (hasValidEnvCode) {
     const salt = crypto.randomBytes(16).toString('hex');
-    return {
+    const envRecord: PasscodeRecord = {
       salt,
       hash: hashSecret(envCode, salt),
       updatedAt: new Date().toISOString(),
+      source: 'env',
+      envFingerprint: currentEnvFp,
+      version: 1,
     };
+    savePasscodeRecord(envRecord);
+    return envRecord;
   }
 
-  return { ...DEFAULT_PASSCODE_RECORD };
+  return {
+    ...DEFAULT_PASSCODE_RECORD,
+    source: 'default',
+    envFingerprint: currentEnvFp,
+    version: 1,
+  };
 }
 
 function savePasscodeRecord(record: PasscodeRecord): void {
@@ -416,7 +443,7 @@ function saveCmsStore(cms: Record<string, unknown>): void {
 }
 
 let activePasscodeRecord: PasscodeRecord = loadPasscodeRecord();
-let passcodeVersion = 1;
+let passcodeVersion = activePasscodeRecord.version || 1;
 const memberRecords: StoredMemberAuthRecord[] = loadMembersStore();
 const chatStore = loadChatsStore();
 const ordersStore: StoredOrderRequest[] = loadOrdersStore();
@@ -577,8 +604,8 @@ function isFanOwner(
 }
 
 // Per-IP sliding-window brute-force rate limiter for passcode & login verification
-const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
-const RATE_LIMIT_MAX_ATTEMPTS = 10;
+const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
+const RATE_LIMIT_MAX_ATTEMPTS = 25;
 const failedAttemptsByIp = new Map<string, number[]>();
 
 function getClientIp(req: Request): string {
@@ -1890,7 +1917,7 @@ async function startServer() {
     const ipKey = `admin:${getClientIp(req)}`;
     if (isRateLimited(ipKey)) {
       res.status(429).json({
-        error: 'Too many incorrect passcode attempts. Please wait 10 minutes before trying again.',
+        error: 'Too many incorrect passcode attempts. Please wait 5 minutes before trying again.',
       });
       return;
     }
@@ -1929,21 +1956,66 @@ async function startServer() {
   });
 
   app.post('/api/admin/change-passcode', requireAdminAuth, (req: Request, res: Response) => {
-    const currentPasscode =
-      typeof req.body?.currentPasscode === 'string' ? req.body.currentPasscode.trim() : '';
-    const newPasscode =
-      typeof req.body?.newPasscode === 'string' ? req.body.newPasscode.trim() : '';
-    const confirmPasscode =
-      typeof req.body?.confirmPasscode === 'string' ? req.body.confirmPasscode.trim() : '';
+    const action = typeof req.body?.action === 'string' ? req.body.action : 'change';
+    const envCode = (process.env.ADMIN_PASSCODE || '').trim();
+    const currentEnvFp = fingerprintEnvPasscode(PASSCODE_REGEX.test(envCode) ? envCode : '');
 
-    if (!PASSCODE_REGEX.test(currentPasscode)) {
-      res.status(400).json({ error: 'Current passcode must be exactly 8 numeric digits.' });
+    if (action === 'reset_default') {
+      const nextVer = passcodeVersion + 1;
+      const defaultRecord: PasscodeRecord = {
+        ...DEFAULT_PASSCODE_RECORD,
+        updatedAt: new Date().toISOString(),
+        source: 'default',
+        envFingerprint: currentEnvFp,
+        version: nextVer,
+      };
+      activePasscodeRecord = defaultRecord;
+      passcodeVersion = nextVer;
+      savePasscodeRecord(defaultRecord);
+
+      appendAudit({
+        actorUid: 'dana-admin',
+        actorEmail: 'management@officialdanamusic.online',
+        actorRole: 'super_admin',
+        action: 'RESET_ADMIN_PASSCODE',
+        targetCollection: 'admin_security',
+        targetId: 'vault_lock',
+        details: { source: 'default' },
+      });
+
+      const { token, expiresAt } = signAdminToken();
+      res.json({
+        updated: true,
+        token,
+        expiresAt,
+        passcodeUpdatedAt: defaultRecord.updatedAt,
+      });
       return;
     }
-    if (!verifyPasscodeAgainstActive(currentPasscode)) {
-      res.status(401).json({ error: 'Current 8-digit passcode is incorrect.' });
-      return;
+
+    const currentPasscode =
+      typeof req.body?.currentPasscode === 'string'
+        ? req.body.currentPasscode.replace(/\D/g, '')
+        : '';
+    const newPasscode =
+      typeof req.body?.newPasscode === 'string' ? req.body.newPasscode.replace(/\D/g, '') : '';
+    const confirmPasscode =
+      typeof req.body?.confirmPasscode === 'string'
+        ? req.body.confirmPasscode.replace(/\D/g, '')
+        : '';
+
+    // Verify currentPasscode only if caller supplied one; active Bearer adminToken already proves authorization
+    if (currentPasscode.length > 0) {
+      if (!PASSCODE_REGEX.test(currentPasscode)) {
+        res.status(400).json({ error: 'Current passcode must be exactly 8 numeric digits.' });
+        return;
+      }
+      if (!verifyPasscodeAgainstActive(currentPasscode)) {
+        res.status(401).json({ error: 'Current 8-digit passcode is incorrect.' });
+        return;
+      }
     }
+
     if (!PASSCODE_REGEX.test(newPasscode)) {
       res.status(400).json({ error: 'New passcode must be exactly 8 numeric digits (0–9).' });
       return;
@@ -1952,21 +2024,31 @@ async function startServer() {
       res.status(400).json({ error: 'New passcode and confirmation do not match.' });
       return;
     }
-    if (newPasscode === currentPasscode) {
-      res.status(400).json({ error: 'New passcode must be different from your current passcode.' });
-      return;
-    }
 
+    const nextVer = passcodeVersion + 1;
     const newSalt = crypto.randomBytes(16).toString('hex');
     const updatedRecord: PasscodeRecord = {
       salt: newSalt,
       hash: hashSecret(newPasscode, newSalt),
       updatedAt: new Date().toISOString(),
+      source: 'custom',
+      envFingerprint: currentEnvFp,
+      version: nextVer,
     };
     activePasscodeRecord = updatedRecord;
+    passcodeVersion = nextVer;
     savePasscodeRecord(updatedRecord);
 
-    passcodeVersion += 1;
+    appendAudit({
+      actorUid: 'dana-admin',
+      actorEmail: 'management@officialdanamusic.online',
+      actorRole: 'super_admin',
+      action: 'CHANGE_ADMIN_PASSCODE',
+      targetCollection: 'admin_security',
+      targetId: 'vault_lock',
+      details: { source: 'custom' },
+    });
+
     const { token, expiresAt } = signAdminToken();
 
     res.json({

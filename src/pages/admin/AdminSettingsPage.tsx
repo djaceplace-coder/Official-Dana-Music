@@ -15,18 +15,18 @@ import {
 
 export const AdminSettingsPage: React.FC = () => {
   const { siteSettings, updateSiteSettings, syncSeedDataToFirestore } = useDatabase();
-  const { changeAdminPasscode, adminPasscodeUpdatedAt } = useAuth();
+  const { changeAdminPasscode, resetAdminPasscodeToDefault, adminPasscodeUpdatedAt } = useAuth();
   const [form, setForm] = useState(siteSettings);
   const [saved, setSaved] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncedDone, setSyncedDone] = useState(false);
 
-  // Change 8-digit Admin Passcode state
-  const [currentPasscode, setCurrentPasscode] = useState('');
+  // Change / Reset 8-digit Admin Passcode state
   const [newPasscode, setNewPasscode] = useState('');
   const [confirmPasscode, setConfirmPasscode] = useState('');
   const [showCodes, setShowCodes] = useState(false);
   const [passcodeSaving, setPasscodeSaving] = useState(false);
+  const [passcodeResetting, setPasscodeResetting] = useState(false);
   const [passcodeError, setPasscodeError] = useState('');
   const [passcodeSuccess, setPasscodeSuccess] = useState('');
 
@@ -60,10 +60,6 @@ export const AdminSettingsPage: React.FC = () => {
     setPasscodeError('');
     setPasscodeSuccess('');
 
-    if (!/^\d{8}$/.test(currentPasscode)) {
-      setPasscodeError('Current passcode must be exactly 8 numeric digits.');
-      return;
-    }
     if (!/^\d{8}$/.test(newPasscode)) {
       setPasscodeError('New passcode must be exactly 8 numeric digits (0–9).');
       return;
@@ -72,25 +68,39 @@ export const AdminSettingsPage: React.FC = () => {
       setPasscodeError('New passcode and confirmation passcode do not match.');
       return;
     }
-    if (newPasscode === currentPasscode) {
-      setPasscodeError('New passcode must be different from your current passcode.');
-      return;
-    }
 
     setPasscodeSaving(true);
     try {
-      await changeAdminPasscode(currentPasscode, newPasscode, confirmPasscode);
-      setCurrentPasscode('');
+      await changeAdminPasscode(newPasscode, confirmPasscode);
       setNewPasscode('');
       setConfirmPasscode('');
-      setPasscodeSuccess('8-digit admin passcode updated and active immediately.');
-      setTimeout(() => setPasscodeSuccess(''), 5000);
+      setPasscodeSuccess('8-digit admin passcode saved on server and active immediately.');
+      setTimeout(() => setPasscodeSuccess(''), 6000);
     } catch (err) {
       setPasscodeError(
         err instanceof Error ? err.message : 'Unable to update admin passcode.'
       );
     } finally {
       setPasscodeSaving(false);
+    }
+  };
+
+  const handleResetToDefault = async () => {
+    setPasscodeError('');
+    setPasscodeSuccess('');
+    setPasscodeResetting(true);
+    try {
+      await resetAdminPasscodeToDefault();
+      setNewPasscode('');
+      setConfirmPasscode('');
+      setPasscodeSuccess('Admin passcode reset to default (12345678) and active immediately.');
+      setTimeout(() => setPasscodeSuccess(''), 6000);
+    } catch (err) {
+      setPasscodeError(
+        err instanceof Error ? err.message : 'Unable to reset admin passcode.'
+      );
+    } finally {
+      setPasscodeResetting(false);
     }
   };
 
@@ -122,13 +132,13 @@ export const AdminSettingsPage: React.FC = () => {
           <div className="flex items-center gap-2">
             <KeyRound className="w-4 h-4 text-amber-400" />
             <h2 className="text-sm font-bold uppercase tracking-wider text-white">
-              Change 8-Digit Admin Passcode
+              Admin Console 8-Digit Passcode
             </h2>
           </div>
           <div className="flex items-center gap-3">
             {adminPasscodeUpdatedAt && (
               <span className="font-mono text-[10px] text-gray-400">
-                Updated: {new Date(adminPasscodeUpdatedAt).toLocaleDateString()}
+                Updated: {new Date(adminPasscodeUpdatedAt).toLocaleString()}
               </span>
             )}
             <button
@@ -143,8 +153,10 @@ export const AdminSettingsPage: React.FC = () => {
         </div>
 
         <p className="text-gray-400 leading-relaxed">
-          Rotate the 8-digit numeric passcode required to unlock the DANA Management Console. The
-          passcode is verified exclusively on the server and never exposed on the frontend.
+          Since your Management Console is already unlocked, enter any new 8-digit passcode below to
+          update it immediately, or restore the standard{' '}
+          <span className="font-mono text-amber-300">12345678</span> passcode in one click. Changes
+          persist across server restarts.
         </p>
 
         {passcodeError && (
@@ -159,43 +171,41 @@ export const AdminSettingsPage: React.FC = () => {
           </div>
         )}
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="space-y-1">
-            <label className="text-gray-400">Current 8-Digit Passcode *</label>
+            <div className="flex items-center justify-between">
+              <label className="text-gray-400">New 8-Digit Passcode *</label>
+              <span className="font-mono text-[10px] text-gray-500">{newPasscode.length}/8</span>
+            </div>
             <input
               type={showCodes ? 'text' : 'password'}
               inputMode="numeric"
-              maxLength={8}
-              required
-              autoComplete="off"
-              value={currentPasscode}
-              onChange={(e) => setCurrentPasscode(sanitizeDigits(e.target.value))}
-              placeholder="8 digits"
-              className="w-full bg-[#1F222E] border border-[#2A2E3D] rounded px-3 py-2 text-white font-mono tracking-widest focus:outline-none focus:border-amber-500"
-            />
-          </div>
-          <div className="space-y-1">
-            <label className="text-gray-400">New 8-Digit Passcode *</label>
-            <input
-              type={showCodes ? 'text' : 'password'}
-              inputMode="numeric"
+              name="dana-new-passcode"
               maxLength={8}
               required
               autoComplete="new-password"
+              data-lpignore="true"
               value={newPasscode}
               onChange={(e) => setNewPasscode(sanitizeDigits(e.target.value))}
-              placeholder="8 digits"
+              placeholder="Enter 8 digits"
               className="w-full bg-[#1F222E] border border-[#2A2E3D] rounded px-3 py-2 text-white font-mono tracking-widest focus:outline-none focus:border-amber-500"
             />
           </div>
           <div className="space-y-1">
-            <label className="text-gray-400">Confirm New Passcode *</label>
+            <div className="flex items-center justify-between">
+              <label className="text-gray-400">Confirm New Passcode *</label>
+              <span className="font-mono text-[10px] text-gray-500">
+                {confirmPasscode.length}/8
+              </span>
+            </div>
             <input
               type={showCodes ? 'text' : 'password'}
               inputMode="numeric"
+              name="dana-confirm-passcode"
               maxLength={8}
               required
               autoComplete="new-password"
+              data-lpignore="true"
               value={confirmPasscode}
               onChange={(e) => setConfirmPasscode(sanitizeDigits(e.target.value))}
               placeholder="Repeat 8 digits"
@@ -204,14 +214,26 @@ export const AdminSettingsPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex justify-end pt-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+          <button
+            type="button"
+            disabled={passcodeResetting || passcodeSaving}
+            onClick={handleResetToDefault}
+            className="px-3.5 py-2 rounded border border-[#2A2E3D] bg-[#1F222E] text-gray-200 hover:border-amber-500/60 hover:text-amber-300 transition-colors flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${passcodeResetting ? 'animate-spin' : ''}`} />
+            <span>
+              {passcodeResetting ? 'Restoring...' : 'Reset to Default (12345678)'}
+            </span>
+          </button>
+
           <button
             type="submit"
-            disabled={passcodeSaving}
+            disabled={passcodeSaving || passcodeResetting}
             className="px-4 py-2 rounded bg-amber-500 text-black font-bold hover:bg-amber-400 transition-colors flex items-center gap-1.5 disabled:opacity-50"
           >
             <KeyRound className="w-3.5 h-3.5" />
-            <span>{passcodeSaving ? 'Updating Passcode...' : 'Update 8-Digit Passcode'}</span>
+            <span>{passcodeSaving ? 'Saving Passcode...' : 'Save New 8-Digit Passcode'}</span>
           </button>
         </div>
       </form>

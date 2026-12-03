@@ -4,6 +4,7 @@ import { DatabaseProvider, useDatabase } from './context/DatabaseContext';
 import { Header } from './components/common/Header';
 import { Footer } from './components/common/Footer';
 import { CookieConsent } from './components/common/CookieConsent';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { OrderRequestModal } from './components/orders/OrderRequestModal';
 import {
   BackToTopButton,
@@ -167,7 +168,9 @@ function AppContent() {
       return (
         <AdminLoginPage
           onSuccess={() => {
-            navigate('/admin');
+            if (!currentRoute.startsWith('/admin')) {
+              navigate('/admin');
+            }
           }}
           onReturnToSite={() => navigate('/')}
         />
@@ -368,10 +371,12 @@ function AppContent() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <DatabaseProvider>
-        <AppContent />
-      </DatabaseProvider>
-    </AuthProvider>
+    <ErrorBoundary>
+      <AuthProvider>
+        <DatabaseProvider>
+          <AppContent />
+        </DatabaseProvider>
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }

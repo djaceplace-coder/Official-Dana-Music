@@ -8,9 +8,13 @@ import {
   deleteDoc,
   query,
   where,
-  getDocFromServer,
+  getDoc,
+  getDocs,
+  DocumentData,
+  DocumentSnapshot,
+  QuerySnapshot,
 } from 'firebase/firestore';
-import { auth, db } from '../firebase/config';
+import { auth, checkFirestoreConnection, db } from '../firebase/config';
 import {
   ArtistProfile,
   AuditLogEntry,
@@ -199,7 +203,7 @@ function sanitizeFooterText(raw: string | undefined): string {
 }
 
 export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { currentUser, role, isAdmin, adminToken, fanToken } = useAuth();
+  const { currentUser, role, isAdmin, adminToken, fanToken, isLoading: authLoading } = useAuth();
   const [artistProfile, setArtistProfile] = useState<ArtistProfile>(SEED_ARTIST_PROFILE);
   const [releases, setReleases] = useState<Release[]>(SEED_RELEASES);
   const [tracks, setTracks] = useState<Track[]>(SEED_TRACKS);
@@ -295,17 +299,15 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Verify Firestore connectivity on mount
   useEffect(() => {
-    const testConnection = async () => {
-      try {
-        await getDocFromServer(doc(db, 'artist_profile', 'main'));
-        setIsLiveConnected(true);
-      } catch (error) {
-        if (error instanceof Error && error.message.includes('the client is offline')) {
-          console.warn('Firestore operating with local catalog cache:', error.message);
-        }
+    let active = true;
+    checkFirestoreConnection().then((connected) => {
+      if (active) {
+        setIsLiveConnected(connected);
       }
+    });
+    return () => {
+      active = false;
     };
-    testConnection();
   }, []);
 
   const syncSeedDataToFirestore = async () => {
@@ -362,8 +364,12 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   };
 
-  // Public catalog listeners (available to all visitors)
+  // Public catalog hydration (one-time REST fetch for visitors; live onSnapshot only when Firebase-authenticated)
   useEffect(() => {
+    if (!isLiveConnected) return;
+
+    let cancelled = false;
+
     const mergeWithSeed = <T,>(
       remoteItems: T[],
       seedItems: T[],
@@ -374,202 +380,191 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return [...remoteItems, ...extras];
     };
 
-    const unsubProfile = onSnapshot(
-      doc(db, 'artist_profile', 'main'),
-      (snap) => {
-        setIsLiveConnected(true);
-        if (snap.exists()) {
-          const data = { id: snap.id, ...snap.data() } as ArtistProfile;
-          if (data.displayName === 'DANA') {
-            setArtistProfile({
-              ...SEED_ARTIST_PROFILE,
-              ...data,
-              longBio:
-                (data.longBio || '').includes('Like A Girl') ? data.longBio : SEED_ARTIST_PROFILE.longBio,
-              shortBio:
-                (data.shortBio || '').includes('Like A Girl') ? data.shortBio : SEED_ARTIST_PROFILE.shortBio,
-            });
-          } else if (isAdmin && currentUser && !hasAutoSyncedRef.current) {
-            hasAutoSyncedRef.current = true;
-            syncSeedDataToFirestore().catch(() => {});
-          }
+    const handleProfileSnap = (snap: DocumentSnapshot<DocumentData>) => {
+      if (cancelled) return;
+      if (snap.exists()) {
+        const data = { id: snap.id, ...snap.data() } as ArtistProfile;
+        if (data.displayName === 'DANA') {
+          setArtistProfile({
+            ...SEED_ARTIST_PROFILE,
+            ...data,
+            longBio:
+              (data.longBio || '').includes('Like A Girl') ? data.longBio : SEED_ARTIST_PROFILE.longBio,
+            shortBio:
+              (data.shortBio || '').includes('Like A Girl') ? data.shortBio : SEED_ARTIST_PROFILE.shortBio,
+          });
         } else if (isAdmin && currentUser && !hasAutoSyncedRef.current) {
           hasAutoSyncedRef.current = true;
           syncSeedDataToFirestore().catch(() => {});
         }
-      },
-      (err) => console.warn('ArtistProfile listener:', err.message)
-    );
+      } else if (isAdmin && currentUser && !hasAutoSyncedRef.current) {
+        hasAutoSyncedRef.current = true;
+        syncSeedDataToFirestore().catch(() => {});
+      }
+    };
 
-    const unsubSettings = onSnapshot(
-      doc(db, 'site_settings', 'global'),
-      (snap) => {
-        if (snap.exists()) {
-          const data = { id: snap.id, ...snap.data() } as SiteSettings;
-          if ((data.footerText || '').includes('DANA') || (data.footerText || '').includes('officialdanamusic')) {
-            const rawLinks = {
-              ...SEED_SITE_SETTINGS.socialLinks,
-              ...(data.socialLinks || {}),
-            };
-            const mergedLinks = {
-              ...rawLinks,
-              spotify: (rawLinks.spotify || '').includes('/search/')
-                ? SEED_SITE_SETTINGS.socialLinks.spotify
-                : rawLinks.spotify,
-              youtube:
-                (rawLinks.youtube || '').includes('results?search_query=') ||
-                (rawLinks.youtube || '').includes('youtube.com/user/')
-                  ? SEED_SITE_SETTINGS.socialLinks.youtube
-                  : rawLinks.youtube,
-            };
-            setSiteSettings({
-              ...SEED_SITE_SETTINGS,
-              ...data,
-              footerText: sanitizeFooterText(data.footerText),
-              socialLinks: mergedLinks,
-            });
-          }
-        }
-      },
-      (err) => console.warn('Settings listener:', err.message)
-    );
+    const handleSettingsSnap = (snap: DocumentSnapshot<DocumentData>) => {
+      if (cancelled || !snap.exists()) return;
+      const data = { id: snap.id, ...snap.data() } as SiteSettings;
+      if ((data.footerText || '').includes('DANA') || (data.footerText || '').includes('officialdanamusic')) {
+        const rawLinks = {
+          ...SEED_SITE_SETTINGS.socialLinks,
+          ...(data.socialLinks || {}),
+        };
+        const mergedLinks = {
+          ...rawLinks,
+          spotify: (rawLinks.spotify || '').includes('/search/')
+            ? SEED_SITE_SETTINGS.socialLinks.spotify
+            : rawLinks.spotify,
+          youtube:
+            (rawLinks.youtube || '').includes('results?search_query=') ||
+            (rawLinks.youtube || '').includes('youtube.com/user/')
+              ? SEED_SITE_SETTINGS.socialLinks.youtube
+              : rawLinks.youtube,
+        };
+        setSiteSettings({
+          ...SEED_SITE_SETTINGS,
+          ...data,
+          footerText: sanitizeFooterText(data.footerText),
+          socialLinks: mergedLinks,
+        });
+      }
+    };
 
-    const unsubReleases = onSnapshot(
-      collection(db, 'releases'),
-      (snapshot) => {
-        const remote = snapshot.docs
-          .map((d) => ({ id: d.id, ...d.data() } as Release))
-          .filter((r) => !LEGACY_RELEASE_SET.has(r.id));
-        if (remote.length > 0) {
-          const merged = mergeWithSeed(remote, SEED_RELEASES, (r) => r.id);
-          setReleases(merged.sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
-        }
-      },
-      (err) => console.warn('Releases listener:', err.message)
-    );
+    const handleReleasesSnap = (snapshot: QuerySnapshot<DocumentData>) => {
+      if (cancelled) return;
+      const remote = snapshot.docs
+        .map((d) => ({ id: d.id, ...d.data() } as Release))
+        .filter((r) => !LEGACY_RELEASE_SET.has(r.id));
+      if (remote.length > 0) {
+        const merged = mergeWithSeed(remote, SEED_RELEASES, (r) => r.id);
+        setReleases(merged.sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
+      }
+    };
 
-    const unsubTracks = onSnapshot(
-      collection(db, 'tracks'),
-      (snapshot) => {
-        const items = snapshot.docs
-          .map((d) => ({ id: d.id, ...d.data() } as Track))
-          .filter((t) => !LEGACY_RELEASE_SET.has(t.releaseId));
-        if (items.length > 0) {
-          setTracks(items.sort((a, b) => a.trackNumber - b.trackNumber));
-        }
-      },
-      (err) => console.warn('Tracks listener:', err.message)
-    );
+    const handleTracksSnap = (snapshot: QuerySnapshot<DocumentData>) => {
+      if (cancelled) return;
+      const items = snapshot.docs
+        .map((d) => ({ id: d.id, ...d.data() } as Track))
+        .filter((t) => !LEGACY_RELEASE_SET.has(t.releaseId));
+      if (items.length > 0) {
+        setTracks(items.sort((a, b) => a.trackNumber - b.trackNumber));
+      }
+    };
 
-    const unsubShows = onSnapshot(
-      collection(db, 'shows'),
-      (snapshot) => {
-        const remote = snapshot.docs
-          .map((d) => ({ id: d.id, ...d.data() } as Show))
-          .filter((s) => !LEGACY_SHOW_SET.has(s.id) && !LEGACY_CITY_SET.has(s.cityId));
-        if (remote.length > 0) {
-          const merged = mergeWithSeed(remote, SEED_SHOWS, (s) => s.id);
-          setShows(merged.sort((a, b) => a.date.localeCompare(b.date)));
-        }
-      },
-      (err) => console.warn('Shows listener:', err.message)
-    );
+    const handleShowsSnap = (snapshot: QuerySnapshot<DocumentData>) => {
+      if (cancelled) return;
+      const remote = snapshot.docs
+        .map((d) => ({ id: d.id, ...d.data() } as Show))
+        .filter((s) => !LEGACY_SHOW_SET.has(s.id) && !LEGACY_CITY_SET.has(s.cityId));
+      if (remote.length > 0) {
+        const merged = mergeWithSeed(remote, SEED_SHOWS, (s) => s.id);
+        setShows(merged.sort((a, b) => a.date.localeCompare(b.date)));
+      }
+    };
 
-    const unsubCities = onSnapshot(
-      collection(db, 'cities'),
-      (snapshot) => {
-        const remote = snapshot.docs
-          .map((d) => ({ id: d.id, ...d.data() } as City))
-          .filter((c) => !LEGACY_CITY_SET.has(c.id));
-        if (remote.length > 0) {
-          const merged = mergeWithSeed(remote, SEED_CITIES, (c) => c.id);
-          setCities(merged.sort((a, b) => a.priorityTier - b.priorityTier));
-        }
-      },
-      (err) => console.warn('Cities listener:', err.message)
-    );
+    const handleCitiesSnap = (snapshot: QuerySnapshot<DocumentData>) => {
+      if (cancelled) return;
+      const remote = snapshot.docs
+        .map((d) => ({ id: d.id, ...d.data() } as City))
+        .filter((c) => !LEGACY_CITY_SET.has(c.id));
+      if (remote.length > 0) {
+        const merged = mergeWithSeed(remote, SEED_CITIES, (c) => c.id);
+        setCities(merged.sort((a, b) => a.priorityTier - b.priorityTier));
+      }
+    };
 
-    const unsubVenues = onSnapshot(
-      collection(db, 'venues'),
-      (snapshot) => {
-        const remote = snapshot.docs
-          .map((d) => ({ id: d.id, ...d.data() } as Venue))
-          .filter((v) => !LEGACY_VENUE_SET.has(v.id));
-        if (remote.length > 0) {
-          setVenues(mergeWithSeed(remote, SEED_VENUES, (v) => v.id));
-        }
-      },
-      (err) => console.warn('Venues listener:', err.message)
-    );
+    const handleVenuesSnap = (snapshot: QuerySnapshot<DocumentData>) => {
+      if (cancelled) return;
+      const remote = snapshot.docs
+        .map((d) => ({ id: d.id, ...d.data() } as Venue))
+        .filter((v) => !LEGACY_VENUE_SET.has(v.id));
+      if (remote.length > 0) {
+        setVenues(mergeWithSeed(remote, SEED_VENUES, (v) => v.id));
+      }
+    };
 
-    const unsubOffers = onSnapshot(
-      collection(db, 'offers'),
-      (snapshot) => {
-        const remote = snapshot.docs
-          .map((d) => ({ id: d.id, ...d.data() } as PartnerOffer))
-          .filter((o) => !LEGACY_OFFER_SET.has(o.id));
-        if (remote.length > 0) {
-          setOffers(mergeWithSeed(remote, SEED_OFFERS, (o) => o.id));
-        }
-      },
-      (err) => console.warn('Offers listener:', err.message)
-    );
+    const handleOffersSnap = (snapshot: QuerySnapshot<DocumentData>) => {
+      if (cancelled) return;
+      const remote = snapshot.docs
+        .map((d) => ({ id: d.id, ...d.data() } as PartnerOffer))
+        .filter((o) => !LEGACY_OFFER_SET.has(o.id));
+      if (remote.length > 0) {
+        setOffers(mergeWithSeed(remote, SEED_OFFERS, (o) => o.id));
+      }
+    };
 
-    const unsubNews = onSnapshot(
-      collection(db, 'news_posts'),
-      (snapshot) => {
-        const remote = snapshot.docs
-          .map((d) => ({ id: d.id, ...d.data() } as NewsPost))
-          .filter((p) => !LEGACY_NEWS_SET.has(p.id));
-        if (remote.length > 0) {
-          const merged = mergeWithSeed(remote, SEED_NEWS_POSTS, (p) => p.id);
-          setNewsPosts(merged.sort((a, b) => (b.publishAt || '').localeCompare(a.publishAt || '')));
-        }
-      },
-      (err) => console.warn('News listener:', err.message)
-    );
+    const handleNewsSnap = (snapshot: QuerySnapshot<DocumentData>) => {
+      if (cancelled) return;
+      const remote = snapshot.docs
+        .map((d) => ({ id: d.id, ...d.data() } as NewsPost))
+        .filter((p) => !LEGACY_NEWS_SET.has(p.id));
+      if (remote.length > 0) {
+        const merged = mergeWithSeed(remote, SEED_NEWS_POSTS, (p) => p.id);
+        setNewsPosts(merged.sort((a, b) => (b.publishAt || '').localeCompare(a.publishAt || '')));
+      }
+    };
 
-    const unsubCopy = onSnapshot(
-      collection(db, 'copy_items'),
-      (snapshot) => {
-        const items = snapshot.docs
-          .map((d) => ({ id: d.id, ...d.data() } as CopyItem))
-          .filter((c) => !(c.body || '').toLowerCase().includes('beastmode'));
-        if (items.length > 0) {
-          setCopyItems(items);
-        }
-      },
-      (err) => console.warn('CopyItems listener:', err.message)
-    );
+    const handleCopySnap = (snapshot: QuerySnapshot<DocumentData>) => {
+      if (cancelled) return;
+      const items = snapshot.docs
+        .map((d) => ({ id: d.id, ...d.data() } as CopyItem))
+        .filter((c) => !(c.body || '').toLowerCase().includes('beastmode'));
+      if (items.length > 0) {
+        setCopyItems(items);
+      }
+    };
 
-    const unsubMerch = onSnapshot(
-      collection(db, 'merch_items'),
-      (snapshot) => {
-        const remote = snapshot.docs
-          .map((d) => ({ id: d.id, ...d.data() } as MerchItem))
-          .filter((m) => !LEGACY_MERCH_SET.has(m.id));
-        if (remote.length > 0) {
-          const merged = mergeWithSeed(remote, SEED_MERCH_ITEMS, (m) => m.id);
-          setMerchItems(merged.sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
-        }
-      },
-      (err) => console.warn('MerchItems listener:', err.message)
-    );
+    const handleMerchSnap = (snapshot: QuerySnapshot<DocumentData>) => {
+      if (cancelled) return;
+      const remote = snapshot.docs
+        .map((d) => ({ id: d.id, ...d.data() } as MerchItem))
+        .filter((m) => !LEGACY_MERCH_SET.has(m.id));
+      if (remote.length > 0) {
+        const merged = mergeWithSeed(remote, SEED_MERCH_ITEMS, (m) => m.id);
+        setMerchItems(merged.sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)));
+      }
+    };
+
+    if (authLoading || !auth.currentUser) {
+      Promise.allSettled([
+        getDoc(doc(db, 'artist_profile', 'main')).then(handleProfileSnap),
+        getDoc(doc(db, 'site_settings', 'global')).then(handleSettingsSnap),
+        getDocs(collection(db, 'releases')).then(handleReleasesSnap),
+        getDocs(collection(db, 'tracks')).then(handleTracksSnap),
+        getDocs(collection(db, 'shows')).then(handleShowsSnap),
+        getDocs(collection(db, 'cities')).then(handleCitiesSnap),
+        getDocs(collection(db, 'venues')).then(handleVenuesSnap),
+        getDocs(collection(db, 'offers')).then(handleOffersSnap),
+        getDocs(collection(db, 'news_posts')).then(handleNewsSnap),
+        getDocs(collection(db, 'copy_items')).then(handleCopySnap),
+        getDocs(collection(db, 'merch_items')).then(handleMerchSnap),
+      ]).catch(() => {});
+
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const unsubs = [
+      onSnapshot(doc(db, 'artist_profile', 'main'), handleProfileSnap, () => {}),
+      onSnapshot(doc(db, 'site_settings', 'global'), handleSettingsSnap, () => {}),
+      onSnapshot(collection(db, 'releases'), handleReleasesSnap, () => {}),
+      onSnapshot(collection(db, 'tracks'), handleTracksSnap, () => {}),
+      onSnapshot(collection(db, 'shows'), handleShowsSnap, () => {}),
+      onSnapshot(collection(db, 'cities'), handleCitiesSnap, () => {}),
+      onSnapshot(collection(db, 'venues'), handleVenuesSnap, () => {}),
+      onSnapshot(collection(db, 'offers'), handleOffersSnap, () => {}),
+      onSnapshot(collection(db, 'news_posts'), handleNewsSnap, () => {}),
+      onSnapshot(collection(db, 'copy_items'), handleCopySnap, () => {}),
+      onSnapshot(collection(db, 'merch_items'), handleMerchSnap, () => {}),
+    ];
 
     return () => {
-      unsubProfile();
-      unsubSettings();
-      unsubReleases();
-      unsubTracks();
-      unsubShows();
-      unsubCities();
-      unsubVenues();
-      unsubOffers();
-      unsubNews();
-      unsubCopy();
-      unsubMerch();
+      cancelled = true;
+      unsubs.forEach((unsub) => unsub());
     };
-  }, [isAdmin, currentUser?.uid]);
+  }, [isLiveConnected, authLoading, isAdmin, currentUser?.uid]);
 
   // Protected Firestore listeners (best-effort alongside authoritative server sync)
   useEffect(() => {
@@ -579,6 +574,10 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setConversations([]);
       setAuditLogs([]);
       setNotifications([]);
+      return;
+    }
+
+    if (!isLiveConnected || authLoading || !auth.currentUser) {
       return;
     }
 
@@ -773,7 +772,7 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [currentUser?.uid, isAdmin]);
+  }, [currentUser?.uid, isAdmin, isLiveConnected, authLoading]);
 
   // Authoritative server sync for Members, Chats, Orders, Inquiries, Notifications & Audit Logs
   useEffect(() => {

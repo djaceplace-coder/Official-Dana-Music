@@ -27,7 +27,7 @@ import {
   DocumentTemplateType,
   ChatDocumentLineItem,
 } from '../../types/database';
-import { db } from '../../firebase/config';
+import { auth, db } from '../../firebase/config';
 import { collection, onSnapshot, query, orderBy } from 'firebase/firestore';
 import { ChatDocumentCard, downloadOfficialDocument } from '../../components/chat/ChatDocumentCard';
 
@@ -182,6 +182,7 @@ export const AdminInboxPage: React.FC = () => {
     promptMemberChatFromAdmin,
     updateConversationStatus,
     members,
+    isLiveConnected,
   } = useDatabase();
 
   const [activeMode, setActiveMode] = useState<'chat' | 'inquiries'>('chat');
@@ -244,27 +245,30 @@ export const AdminInboxPage: React.FC = () => {
       loadServerConvoMessages();
     }
 
-    const q = query(
-      collection(db, 'conversations', selectedConvo.id, 'messages'),
-      orderBy('createdAt', 'asc')
-    );
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const msgs = snap.docs.map((d) => ({ ...(d.data() as Message), id: d.id }));
-        if (msgs.length > 0) {
-          setConvoMessages((prev) => mergeUniqueMessages(prev, msgs));
-        }
-      },
-      () => {}
-    );
+    let unsub: (() => void) | null = null;
+    if (isLiveConnected && auth.currentUser) {
+      const q = query(
+        collection(db, 'conversations', selectedConvo.id, 'messages'),
+        orderBy('createdAt', 'asc')
+      );
+      unsub = onSnapshot(
+        q,
+        (snap) => {
+          const msgs = snap.docs.map((d) => ({ ...(d.data() as Message), id: d.id }));
+          if (msgs.length > 0) {
+            setConvoMessages((prev) => mergeUniqueMessages(prev, msgs));
+          }
+        },
+        () => {}
+      );
+    }
     const poll = adminToken ? setInterval(loadServerConvoMessages, 3500) : null;
     return () => {
       cancelled = true;
-      unsub();
+      if (unsub) unsub();
       if (poll) clearInterval(poll);
     };
-  }, [selectedConvo?.id, adminToken]);
+  }, [selectedConvo?.id, adminToken, isLiveConnected]);
 
   const filteredInquiries = inquiries.filter((i) => {
     if (selectedCategory === 'all') return true;
