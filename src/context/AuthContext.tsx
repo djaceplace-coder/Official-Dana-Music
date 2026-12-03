@@ -683,37 +683,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signIn = async (email: string, pass: string, rememberMe = true) => {
     const cleanEmail = email.trim().toLowerCase();
-    try {
-      await signInWithServer(cleanEmail, pass, rememberMe);
-      if (rememberMe) {
-        localStorage.setItem('dana_remembered_email', cleanEmail);
-        setRememberedEmail(cleanEmail);
-      } else {
-        localStorage.removeItem('dana_remembered_email');
-        setRememberedEmail('');
-      }
-      return;
-    } catch (serverErr) {
-      try {
-        await setPersistence(
-          auth,
-          rememberMe ? browserLocalPersistence : browserSessionPersistence
-        );
-        await signInWithEmailAndPassword(auth, cleanEmail, pass);
-        if (rememberMe) {
-          localStorage.setItem('dana_remembered_email', cleanEmail);
-          setRememberedEmail(cleanEmail);
-        } else {
-          localStorage.removeItem('dana_remembered_email');
-          setRememberedEmail('');
-        }
-      } catch (fbErr) {
-        throw new Error(
-          serverErr instanceof Error && serverErr.message && !serverErr.message.includes('404')
-            ? serverErr.message
-            : formatFirebaseAuthError(fbErr)
-        );
-      }
+    await signInWithServer(cleanEmail, pass, rememberMe);
+    if (rememberMe) {
+      localStorage.setItem('dana_remembered_email', cleanEmail);
+      setRememberedEmail(cleanEmail);
+    } else {
+      localStorage.removeItem('dana_remembered_email');
+      setRememberedEmail('');
     }
   };
 
