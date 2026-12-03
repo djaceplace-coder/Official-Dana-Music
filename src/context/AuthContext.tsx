@@ -75,7 +75,7 @@ async function apiFetchWithRetry(
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
       const res = await fetch(url, {
-        credentials: 'same-origin',
+        credentials: 'include',
         ...init,
       });
       if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < retries) {
@@ -98,6 +98,39 @@ async function apiFetchWithRetry(
     );
   }
   throw lastErr instanceof Error ? lastErr : new Error('Connection to server failed.');
+}
+
+export class PreviewCookieBlockedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PreviewCookieBlockedError';
+  }
+}
+
+async function parseApiJson<T>(res: Response): Promise<T> {
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (
+    res.type === 'opaqueredirect' ||
+    res.url.includes('__cookie_check') ||
+    !contentType.includes('application/json')
+  ) {
+    const bodyText = await res.text().catch(() => '');
+    if (
+      res.url.includes('__cookie_check') ||
+      bodyText.includes('__cookie_check') ||
+      bodyText.includes('_aistudio-iframe') ||
+      bodyText.includes('Cookie check')
+    ) {
+      throw new PreviewCookieBlockedError(
+        'Preview session cookie was interrupted or blocked by browser privacy settings. Click "Refresh Preview Session" or open the app in a new tab, then enter your 8-digit passcode.'
+      );
+    }
+    throw new Error(
+      `Server returned an unexpected response (${res.status || 'network'}). Please refresh the page and try again.`
+    );
+  }
+
+  return (await res.json().catch(() => ({}))) as T;
 }
 
 function formatFirebaseAuthError(err: unknown): string {
@@ -427,12 +460,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: cleanEmail, password: pass, rememberMe }),
     });
-    const data = (await res.json().catch(() => ({}))) as {
+    const data = await parseApiJson<{
       authenticated?: boolean;
       token?: string;
       member?: Member;
       error?: string;
-    };
+    }>(res);
     if (!res.ok || !data.authenticated || !data.token || !data.member) {
       throw new Error(
         data.error ||
@@ -481,12 +514,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         confirmed18Plus: is18PlusConfirmed,
       }),
     });
-    const data = (await res.json().catch(() => ({}))) as {
+    const data = await parseApiJson<{
       authenticated?: boolean;
       token?: string;
       member?: Member;
       error?: string;
-    };
+    }>(res);
     if (!res.ok || !data.authenticated || !data.token || !data.member) {
       throw new Error(data.error || 'Could not create your account. Please try again.');
     }
@@ -628,12 +661,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ passcode: cleaned }),
     });
-    const data = (await res.json().catch(() => ({}))) as {
+    const data = await parseApiJson<{
       authenticated?: boolean;
       token?: string;
       passcodeUpdatedAt?: string;
       error?: string;
-    };
+    }>(res);
     if (!res.ok || !data.authenticated || !data.token) {
       throw new Error(data.error || 'Incorrect 8-digit admin passcode.');
     }
@@ -665,12 +698,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       },
       body: JSON.stringify(payload),
     });
-    const data = (await res.json().catch(() => ({}))) as {
+    const data = await parseApiJson<{
       updated?: boolean;
       token?: string;
       passcodeUpdatedAt?: string;
       error?: string;
-    };
+    }>(res);
     if (!res.ok || !data.updated || !data.token) {
       throw new Error(data.error || 'Could not update admin passcode.');
     }
@@ -690,12 +723,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       },
       body: JSON.stringify({ action: 'reset_default' }),
     });
-    const data = (await res.json().catch(() => ({}))) as {
+    const data = await parseApiJson<{
       updated?: boolean;
       token?: string;
       passcodeUpdatedAt?: string;
       error?: string;
-    };
+    }>(res);
     if (!res.ok || !data.updated || !data.token) {
       throw new Error(data.error || 'Could not reset admin passcode.');
     }

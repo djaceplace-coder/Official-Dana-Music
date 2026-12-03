@@ -1,6 +1,15 @@
 import React, { useRef, useState } from 'react';
-import { ArrowLeft, Eye, EyeOff, KeyRound, Lock, ShieldCheck } from 'lucide-react';
-import { useAuth } from '../../context/AuthContext';
+import {
+  ArrowLeft,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Lock,
+  RefreshCw,
+  ShieldCheck,
+} from 'lucide-react';
+import { PreviewCookieBlockedError, useAuth } from '../../context/AuthContext';
 import { ARTIST_MEDIA } from '../../data/artist-media';
 
 interface AdminLoginPageProps {
@@ -19,10 +28,12 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
   const [showPasscode, setShowPasscode] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [cookieBlocked, setCookieBlocked] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const handlePasscodeChange = (raw: string) => {
     setError('');
+    setCookieBlocked(false);
     const digitsOnly = raw.replace(/\D/g, '').slice(0, PASSCODE_LENGTH);
     setPasscode(digitsOnly);
   };
@@ -30,12 +41,14 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
   const handleClear = () => {
     setPasscode('');
     setError('');
+    setCookieBlocked(false);
     inputRef.current?.focus();
   };
 
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setCookieBlocked(false);
 
     if (!/^\d{8}$/.test(passcode)) {
       setError('Please enter all 8 numeric digits to unlock the console.');
@@ -49,6 +62,9 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
       setPasscode('');
       onSuccess();
     } catch (err) {
+      if (err instanceof PreviewCookieBlockedError) {
+        setCookieBlocked(true);
+      }
       setError(
         err instanceof Error ? err.message : 'Incorrect 8-digit passcode. Access denied.'
       );
@@ -98,8 +114,29 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
         </div>
 
         {error && (
-          <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-400">
-            {error}
+          <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-300 space-y-2.5">
+            <p className="leading-relaxed">{error}</p>
+            {cookieBlocked && (
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white font-medium transition-colors"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Refresh Preview Session</span>
+                </button>
+                <a
+                  href={typeof window !== 'undefined' ? window.location.href : '/admin'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#e05a33] hover:bg-[#ee6f49] text-white font-medium transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Open in New Tab</span>
+                </a>
+              </div>
+            )}
           </div>
         )}
 
@@ -131,9 +168,10 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
                 ref={inputRef}
                 id="admin-passcode-input"
                 name="dana-vault-passcode"
-                type={showPasscode ? 'text' : 'password'}
+                type="text"
                 inputMode="numeric"
-                autoComplete="new-password"
+                pattern="[0-9]*"
+                autoComplete="off"
                 data-lpignore="true"
                 data-form-type="other"
                 spellCheck={false}
@@ -148,7 +186,9 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
                   handlePasscodeChange(pasted);
                 }}
                 autoFocus
-                className="w-full h-13 pl-4 pr-12 text-center font-mono text-xl font-bold tracking-[0.45em] rounded-xl bg-[#1F1B18] border border-white/15 text-white placeholder:text-stone-600 focus:outline-none focus:border-[#e05a33] focus:ring-1 focus:ring-[#e05a33] transition-colors"
+                className={`w-full h-13 pl-4 pr-12 text-center font-mono text-xl font-bold tracking-[0.45em] rounded-xl bg-[#1F1B18] border border-white/15 text-white placeholder:text-stone-600 focus:outline-none focus:border-[#e05a33] focus:ring-1 focus:ring-[#e05a33] transition-colors ${
+                  !showPasscode && passcode.length > 0 ? 'passcode-masked' : ''
+                }`}
               />
               <button
                 type="button"

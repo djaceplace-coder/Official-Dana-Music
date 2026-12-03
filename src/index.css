@@ -118,6 +118,15 @@
     outline-offset: 2px;
   }
 
+  input::-ms-reveal,
+  input::-ms-clear {
+    display: none;
+  }
+
+  .passcode-masked {
+    -webkit-text-security: disc;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     *, ::before, ::after {
       animation-duration: 0.01ms !important;

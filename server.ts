@@ -1922,7 +1922,12 @@ async function startServer() {
       return;
     }
 
-    const rawPasscode = typeof req.body?.passcode === 'string' ? req.body.passcode : '';
+    const rawPasscode =
+      typeof req.body?.passcode === 'string'
+        ? req.body.passcode
+        : typeof req.body?.passcode === 'number'
+        ? String(req.body.passcode)
+        : '';
     const passcode = rawPasscode.replace(/\D/g, '');
     if (!PASSCODE_REGEX.test(passcode)) {
       res.status(400).json({ error: 'Passcode must be exactly 8 numeric digits.' });
@@ -2122,7 +2127,9 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`DANA Official server (officialdanamusic.online) listening on http://0.0.0.0:${PORT}`);
+    console.log(
+      `DANA Official server (officialdanamusic.online) listening on http://0.0.0.0:${PORT} [vault=${activePasscodeRecord.source || 'default'} v${passcodeVersion}]`
+    );
   });
 }
 
