@@ -1116,23 +1116,23 @@ export const SEED_COPY_ITEMS: CopyItem[] = [
     id: 'copy-home-headline',
     pageRef: 'home',
     key: 'hero_headline',
-    body: 'Diary-Entry Pop From Biel/Bienne to the World.',
+    body: 'Every song starts in my diary—and comes alive with you.',
     status: 'approved',
     author: 'DANA Official Management',
-    approvals: [{ approver: 'DANA Management', timestamp: '2026-12-01T10:00:00Z' }],
-    sourceNote: 'Approved officialdanamusic.online hero headline',
-    approvedAt: '2026-12-01T10:00:00Z',
+    approvals: [{ approver: 'DANA Management', timestamp: '2026-12-03T10:00:00Z' }],
+    sourceNote: 'Approved officialdanamusic.online fan-oriented hero headline',
+    approvedAt: '2026-12-03T10:00:00Z',
   },
   {
     id: 'copy-home-subhead',
     pageRef: 'home',
     key: 'hero_subhead',
-    body: 'New album «Like A Girl» out Spring 2027. Pre-order the Limited Colored Vinyl/CD or book tickets for the Mühle Hunziken Plattentaufe on April 30, 2027.',
+    body: 'Whether you found me at a late-night club in Switzerland, on tour in Germany, or through a midnight voice note—this space is ours. Join me for the «Like A Girl» Mühle Hunziken Plattentaufe on April 30, 2027, or step inside the Diary Club.',
     status: 'approved',
     author: 'DANA Official Management',
-    approvals: [{ approver: 'DANA Management', timestamp: '2026-12-01T10:00:00Z' }],
-    sourceNote: 'Approved officialdanamusic.online subhead',
-    approvedAt: '2026-12-01T10:00:00Z',
+    approvals: [{ approver: 'DANA Management', timestamp: '2026-12-03T10:00:00Z' }],
+    sourceNote: 'Approved officialdanamusic.online fan-oriented hero subhead',
+    approvedAt: '2026-12-03T10:00:00Z',
   },
   {
     id: 'copy-fanclub-ethos',
@@ -1165,74 +1165,10 @@ export const SEED_SITE_SETTINGS: SiteSettings = {
   updatedAt: '2026-12-01T10:00:00Z',
 };
 
-export const SEED_MEMBERS: Member[] = [
-  {
-    uid: 'member-lea-biel',
-    email: 'lea.meier@example.ch',
-    displayName: 'Léa Meier',
-    role: 'member',
-    cityId: 'city-biel-bienne-be',
-    segments: ['diary_club', 'swiss_tour_fan', 'tiktok_community'],
-    confirmed18Plus: true,
-    confirmed18PlusAt: '2026-09-12T18:00:00Z',
-    language: 'en',
-    notificationPrefs: {
-      shows: true,
-      presales: true,
-      music: true,
-      offers: true,
-      messages: true,
-    },
-    status: 'active',
-    createdAt: '2026-09-12T18:00:00Z',
-    lastLoginAt: '2026-11-14T15:20:00Z',
-  },
-  {
-    uid: 'member-noah-zurich',
-    email: 'noah.keller@example.ch',
-    displayName: 'Noah Keller',
-    role: 'member',
-    cityId: 'city-zurich-zh',
-    segments: ['diary_club', 'vinyl_collector'],
-    confirmed18Plus: true,
-    confirmed18PlusAt: '2026-10-04T11:30:00Z',
-    language: 'en',
-    notificationPrefs: {
-      shows: true,
-      presales: true,
-      music: true,
-      offers: false,
-      messages: true,
-    },
-    status: 'active',
-    createdAt: '2026-10-04T11:30:00Z',
-    lastLoginAt: '2026-11-12T09:45:00Z',
-  },
-  {
-    uid: 'member-clara-berlin',
-    email: 'clara.hoffmann@example.de',
-    displayName: 'Clara Hoffmann',
-    role: 'member',
-    cityId: 'city-berlin-de',
-    segments: ['diary_club', 'tiktok_community', 'press'],
-    confirmed18Plus: true,
-    confirmed18PlusAt: '2026-10-20T14:15:00Z',
-    language: 'en',
-    notificationPrefs: {
-      shows: true,
-      presales: true,
-      music: true,
-      offers: true,
-      messages: true,
-    },
-    status: 'active',
-    createdAt: '2026-10-20T14:15:00Z',
-    lastLoginAt: '2026-11-15T08:10:00Z',
-  },
-];
+export const SEED_MEMBERS: Member[] = [];
 
 /**
- * Legacy BeastMode document IDs that should be cleaned up from Firestore
+ * Legacy placeholder & precreated sample document IDs cleaned up from Firestore
  * when an admin runs the DANA Catalog Sync.
  */
 export const LEGACY_DOC_IDS = {
@@ -1270,4 +1206,5 @@ export const LEGACY_DOC_IDS = {
   offers: ['offer-fan-club-5-off', 'offer-razer-gold-5-off', 'offer-apple-music-promo'],
   news: ['news-tour-2026-announcement', 'news-trailer-park-baby-out-now', 'news-rebel-family-launch'],
   merch: ['merch-rebel-tee', 'merch-outlaw-hoodie', 'merch-trucker-hat', 'merch-vinyl-tpb'],
+  members: ['member-lea-biel', 'member-noah-zurich', 'member-clara-berlin'],
 } as const;

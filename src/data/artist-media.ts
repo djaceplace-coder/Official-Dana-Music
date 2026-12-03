@@ -12,6 +12,8 @@ import danaFutureDaughtersPress from '../assets/images/dana_future_daughters_179
 export const ARTIST_MEDIA = {
   /** Official homepage wide key portrait © Andrin Fretz (yellow puff-sleeve top against blue sky) */
   officialHeroFretz: '/assets/aistudio/DANA__Andrin_Fretz_HintergrundbildStart_43e394b5.jpg',
+  /** Tight vertical editorial hero portrait crop of DANA © Andrin Fretz */
+  heroPortrait: '/assets/dana-hero-portrait.jpg',
   /** Official "Undefined" / Future Daughters framed collector sleeve artwork */
   undefinedSleeveArt: '/assets/aistudio/OIP__2__74b98aab.webp',
   /** Sunlit Biel/Bienne studio window editorial portrait (16:9) */

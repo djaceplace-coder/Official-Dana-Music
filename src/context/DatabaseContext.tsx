@@ -43,7 +43,6 @@ import {
   SEED_ARTIST_PROFILE,
   SEED_CITIES,
   SEED_COPY_ITEMS,
-  SEED_MEMBERS,
   SEED_MERCH_ITEMS,
   SEED_NEWS_POSTS,
   SEED_OFFERS,
@@ -196,6 +195,7 @@ const LEGACY_SHOW_SET = new Set<string>(LEGACY_DOC_IDS.shows);
 const LEGACY_OFFER_SET = new Set<string>(LEGACY_DOC_IDS.offers);
 const LEGACY_NEWS_SET = new Set<string>(LEGACY_DOC_IDS.news);
 const LEGACY_MERCH_SET = new Set<string>(LEGACY_DOC_IDS.merch);
+const LEGACY_MEMBER_SET = new Set<string>(LEGACY_DOC_IDS.members);
 
 function sanitizeFooterText(raw: string | undefined): string {
   if (!raw || !raw.trim()) return SEED_SITE_SETTINGS.footerText;
@@ -215,7 +215,7 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [copyItems, setCopyItems] = useState<CopyItem[]>(SEED_COPY_ITEMS);
   const [merchItems, setMerchItems] = useState<MerchItem[]>(SEED_MERCH_ITEMS);
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(SEED_SITE_SETTINGS);
-  const [members, setMembers] = useState<Member[]>(SEED_MEMBERS);
+  const [members, setMembers] = useState<Member[]>([]);
   const [inquiries, setInquiries] = useState<Inquiry[]>([]);
   const [orders, setOrders] = useState<OrderRequest[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -321,6 +321,7 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         ...LEGACY_DOC_IDS.offers.map((id) => deleteDoc(doc(db, 'offers', id)).catch(() => {})),
         ...LEGACY_DOC_IDS.news.map((id) => deleteDoc(doc(db, 'news_posts', id)).catch(() => {})),
         ...LEGACY_DOC_IDS.merch.map((id) => deleteDoc(doc(db, 'merch_items', id)).catch(() => {})),
+        ...LEGACY_DOC_IDS.members.map((uid) => deleteDoc(doc(db, 'members', uid)).catch(() => {})),
       ];
       await Promise.all(cleanupOps);
 
@@ -353,9 +354,6 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       for (const merch of SEED_MERCH_ITEMS) {
         await setDoc(doc(db, 'merch_items', merch.id), merch, { merge: true });
-      }
-      for (const member of SEED_MEMBERS) {
-        await setDoc(doc(db, 'members', member.uid), member, { merge: true });
       }
     } catch (e) {
       console.warn('Firestore catalog sync skipped (using local state):', e);
@@ -588,17 +586,17 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         onSnapshot(
           collection(db, 'members'),
           (snapshot) => {
-            if (!snapshot.empty) {
-              const items = snapshot.docs.map((d) => ({ uid: d.id, ...d.data() } as Member));
-              setMembers((prev) => {
-                const map = new Map<string, Member>();
-                prev.forEach((m) => map.set(m.uid, m));
-                items.forEach((m) => map.set(m.uid, m));
-                return Array.from(map.values()).sort((a, b) =>
-                  (b.createdAt || '').localeCompare(a.createdAt || '')
-                );
-              });
-            }
+            const items = snapshot.docs
+              .map((d) => ({ uid: d.id, ...d.data() } as Member))
+              .filter((m) => !LEGACY_MEMBER_SET.has(m.uid));
+            setMembers((prev) => {
+              const map = new Map<string, Member>();
+              prev.filter((m) => !LEGACY_MEMBER_SET.has(m.uid)).forEach((m) => map.set(m.uid, m));
+              items.forEach((m) => map.set(m.uid, m));
+              return Array.from(map.values()).sort((a, b) =>
+                (b.createdAt || '').localeCompare(a.createdAt || '')
+              );
+            });
           },
           () => {}
         )
@@ -788,13 +786,16 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         fetch('/api/admin/members', { headers })
           .then((r) => (r.ok ? r.json() : null))
           .then((data: { members?: Member[] } | null) => {
-            if (!cancelled && Array.isArray(data?.members) && data.members.length > 0) {
+            if (!cancelled && Array.isArray(data?.members)) {
+              const cleanServerMembers = data.members.filter((m) => !LEGACY_MEMBER_SET.has(m.uid));
               setMembers((prev) => {
                 const map = new Map<string, Member>();
-                data.members!.forEach((m) => map.set(m.uid, m));
-                prev.forEach((m) => {
-                  if (!map.has(m.uid)) map.set(m.uid, m);
-                });
+                cleanServerMembers.forEach((m) => map.set(m.uid, m));
+                prev
+                  .filter((m) => !LEGACY_MEMBER_SET.has(m.uid))
+                  .forEach((m) => {
+                    if (!map.has(m.uid)) map.set(m.uid, m);
+                  });
                 return Array.from(map.values()).sort((a, b) =>
                   (b.createdAt || '').localeCompare(a.createdAt || '')
                 );

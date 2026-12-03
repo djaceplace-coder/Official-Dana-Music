@@ -344,9 +344,24 @@ function saveAdminLockRecord(record: AdminLockRecord): void {
   writeJsonFile(LOCK_STORE_PATH, record);
 }
 
+const LEGACY_FAKE_MEMBER_UIDS = new Set([
+  'member-lea-biel',
+  'member-noah-zurich',
+  'member-clara-berlin',
+]);
+
 function loadMembersStore(): StoredMemberAuthRecord[] {
   const parsed = readJsonFile<{ users?: StoredMemberAuthRecord[] }>(MEMBERS_STORE_PATH, {});
-  return Array.isArray(parsed.users) ? parsed.users : [];
+  const users = Array.isArray(parsed.users) ? parsed.users : [];
+  const cleaned = users.filter(
+    (u) =>
+      !LEGACY_FAKE_MEMBER_UIDS.has(u.uid) &&
+      !/@example\.(ch|de)$/i.test(u.email || '')
+  );
+  if (cleaned.length !== users.length) {
+    writeJsonFile(MEMBERS_STORE_PATH, { users: cleaned });
+  }
+  return cleaned;
 }
 
 function saveMembersStore(users: StoredMemberAuthRecord[]): void {

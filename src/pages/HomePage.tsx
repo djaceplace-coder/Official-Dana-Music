@@ -30,8 +30,15 @@ export const HomePage: React.FC<HomePageProps> = ({
   onSelectRelease,
   onSelectShow,
 }) => {
-  const { releases, shows, cities, offers, artistProfile, siteSettings, openOrderRequest } =
-    useDatabase();
+  const {
+    releases,
+    shows,
+    cities,
+    offers,
+    copyItems,
+    siteSettings,
+    openOrderRequest,
+  } = useDatabase();
   const { currentUser, memberProfile } = useAuth();
 
   const latestRelease = releases.find((r) => r.slug === 'somewhere') || releases[0];
@@ -39,6 +46,22 @@ export const HomePage: React.FC<HomePageProps> = ({
   const featuredReleases = releases.slice(0, 4);
   const upcomingShows = shows.filter((s) => s.status !== 'past').slice(0, 4);
   const activeOffers = offers.filter((o) => o.status === 'approved').slice(0, 3);
+
+  const heroHeadlineItem = copyItems.find(
+    (c) => c.id === 'copy-home-headline' && c.status === 'approved'
+  );
+  const heroSubheadItem = copyItems.find(
+    (c) => c.id === 'copy-home-subhead' && c.status === 'approved'
+  );
+  const heroHeadlineText =
+    heroHeadlineItem?.body || 'Every song starts in my diary—and comes alive with you.';
+  const heroSubheadText =
+    heroSubheadItem?.body ||
+    'Whether you found me at a late-night club in Switzerland, on tour in Germany, or through a midnight voice note—this space is ours. Join me for the «Like A Girl» Mühle Hunziken Plattentaufe on April 30, 2027, or step inside the Diary Club.';
+
+  const headlineSplit = heroHeadlineText.includes('—')
+    ? heroHeadlineText.split('—')
+    : null;
 
   const memberCity = memberProfile?.cityId
     ? cities.find((c) => c.id === memberProfile.cityId)
@@ -61,7 +84,7 @@ export const HomePage: React.FC<HomePageProps> = ({
         title="DANA — Official Music, Swiss Tour & Diary Club"
         description="Official home of Swiss pop & soul singer-songwriter DANA (Dana Burkhard) on officialdanamusic.online. Third album «Like A Girl» out Spring 2027, Mühle Hunziken Plattentaufe (30.04.2027), Teary-Eyed, and Diary Club."
         canonicalPath="/"
-        ogImage={ARTIST_MEDIA.officialHeroFretz}
+        ogImage={ARTIST_MEDIA.heroPortrait}
         schemaJson={{
           '@type': 'MusicGroup',
           name: 'DANA',
@@ -83,38 +106,52 @@ export const HomePage: React.FC<HomePageProps> = ({
         }}
       />
 
-      {/* HERO SECTION: Full-Bleed Official Portrait Showcase */}
-      <section className="relative -mt-4 overflow-hidden rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)] shadow-2xl">
+      {/* HERO HEADER: Bold DANA Portrait Showcase & Direct Fan Welcome */}
+      <section className="relative -mt-4 overflow-hidden rounded-3xl border border-[var(--border-strong)] bg-[var(--bg-secondary)] shadow-2xl">
         <div className="absolute inset-0">
           <img
-            src={ARTIST_MEDIA.officialHeroFretz}
-            alt="DANA (Dana Burkhard) — official portrait photographed by Andrin Fretz"
+            src={ARTIST_MEDIA.liveStageSwiss}
+            alt="DANA performing live on stage with acoustic guitar in front of fans"
             referrerPolicy="no-referrer"
-            className="w-full h-full object-cover object-center opacity-50"
+            className="w-full h-full object-cover object-center opacity-40"
           />
-          <div className="absolute inset-0 bg-gradient-to-r from-[var(--bg-primary)] via-[var(--bg-primary)]/85 to-[var(--bg-primary)]/30" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-primary)] via-transparent to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[var(--bg-primary)] via-[var(--bg-primary)]/90 to-[var(--bg-primary)]/45" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-primary)] via-transparent to-[var(--bg-primary)]/35" />
         </div>
 
-        <EmberCanvas count={22} className="opacity-55" />
+        <EmberCanvas count={22} className="opacity-50" />
 
-        <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center px-6 py-12 sm:px-10 sm:py-16 lg:py-20">
-          {/* Left 7 Columns: Editorial Headline & Direct Actions */}
+        <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center px-6 py-10 sm:px-10 sm:py-14 lg:py-16">
+          {/* Left 7 Columns: Bold Fan-Oriented Headline, Highlighted Voice & Primary Action */}
           <div className="lg:col-span-7 space-y-6">
-            <div className="flex items-center gap-3 text-xs font-mono uppercase tracking-[0.22em] text-[var(--accent)]">
+            <div className="flex items-center gap-3 text-xs font-mono tracking-[0.18em] text-[var(--accent)]">
               <AudioEqualizer bars={4} />
-              <span>Biel/Bienne, Switzerland · 3rd Album «Like A Girl» Out Spring 2027</span>
+              <span>Biel/Bienne · From My Diary to Your Headphones</span>
             </div>
 
-            <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-semibold tracking-tight text-[var(--text-primary)] leading-[1.06]">
-              Diary-entry pop with warm soul &amp; sharp edges.
+            <h1 className="font-display text-[clamp(2.35rem,4.5vw,3.9rem)] font-bold tracking-tight text-[var(--text-primary)] leading-[1.06] max-w-2xl">
+              {headlineSplit && headlineSplit.length >= 2 ? (
+                <>
+                  {headlineSplit[0]}&mdash;{' '}
+                  <span className="text-[var(--accent)] underline decoration-[var(--accent)]/60 decoration-2 underline-offset-[10px]">
+                    {headlineSplit.slice(1).join('—').trim()}
+                  </span>
+                </>
+              ) : (
+                heroHeadlineText
+              )}
             </h1>
 
-            <p className="text-sm sm:text-base text-[var(--text-secondary)] max-w-xl leading-relaxed">
-              {artistProfile.shortBio}
-            </p>
+            <div className="space-y-2.5 max-w-xl">
+              <p className="text-base sm:text-[17px] text-[var(--text-secondary)] leading-relaxed">
+                {heroSubheadText}
+              </p>
+              <p className="text-xs font-mono tracking-wider text-[var(--accent)]">
+                &mdash; With love, DANA
+              </p>
+            </div>
 
-            <div className="flex flex-wrap items-center gap-3.5 pt-2">
+            <div className="flex flex-wrap items-center gap-3.5 pt-1">
               <button
                 type="button"
                 onClick={() =>
@@ -127,7 +164,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                     city: 'Rubigen / Bern',
                   })
                 }
-                className="fx-tactile px-6 py-3.5 rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] text-sm font-semibold inline-flex items-center gap-2 shadow-lg"
+                className="fx-tactile px-6 py-3.5 rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] text-sm font-semibold inline-flex items-center gap-2 shadow-lg whitespace-nowrap shrink-0"
               >
                 <Calendar className="w-4 h-4" />
                 <span>Plattentaufe Tickets · 30.04.2027</span>
@@ -143,36 +180,37 @@ export const HomePage: React.FC<HomePageProps> = ({
                     priceLabel: 'Spring 2027 Edition',
                   })
                 }
-                className="fx-tactile px-5 py-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)]/85 text-[var(--text-primary)] hover:border-[var(--accent)] text-sm font-semibold inline-flex items-center gap-2"
+                className="fx-tactile px-5 py-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-secondary)]/90 text-[var(--text-primary)] hover:border-[var(--accent)] text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0"
               >
                 <Disc3 className="w-4 h-4 text-[var(--accent)]" />
                 <span>Pre-Order Vinyl / CD</span>
               </button>
 
               <button
+                type="button"
                 onClick={() => latestRelease && onSelectRelease(latestRelease)}
-                className="text-sm font-semibold text-[var(--text-secondary)] hover:text-[var(--accent)] px-2 py-2 inline-flex items-center gap-1.5 transition-colors"
+                className="text-sm font-semibold text-[var(--text-secondary)] hover:text-[var(--accent)] px-2 py-2 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
               >
                 <span>Stream &ldquo;{latestRelease?.title || 'Somewhere'}&rdquo;</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Verified Career Metrics Strip */}
+            {/* Verified Career Milestones */}
             <div className="grid grid-cols-3 gap-6 pt-6 border-t border-[var(--border-subtle)] max-w-lg">
               <div>
-                <p className="font-display text-2xl sm:text-3xl font-semibold text-[var(--text-primary)]">
+                <p className="font-display text-2xl sm:text-3xl font-semibold text-[var(--text-primary)] tabular-nums">
                   <AnimatedCounter target={200} suffix="+" />
                 </p>
-                <p className="text-[11px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
-                  European Concerts
+                <p className="text-[11px] font-mono tracking-wider text-[var(--text-muted)]">
+                  Live Concerts
                 </p>
               </div>
               <div>
-                <p className="font-display text-2xl sm:text-3xl font-semibold text-[var(--text-primary)]">
+                <p className="font-display text-2xl sm:text-3xl font-semibold text-[var(--text-primary)] tabular-nums">
                   30.04
                 </p>
-                <p className="text-[11px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+                <p className="text-[11px] font-mono tracking-wider text-[var(--text-muted)]">
                   Mühle Hunziken 2027
                 </p>
               </div>
@@ -180,56 +218,63 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <p className="font-display text-2xl sm:text-3xl font-semibold text-[var(--text-primary)]">
                   SRF 3
                 </p>
-                <p className="text-[11px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+                <p className="text-[11px] font-mono tracking-wider text-[var(--text-muted)]">
                   Best Talent &amp; SMA Nom.
                 </p>
               </div>
             </div>
           </div>
 
-          {/* Right 5 Columns: Upcoming Album & Plattentaufe / Vinyl Feature Card */}
+          {/* Right 5 Columns: Bold Full-Frame Official DANA Portrait */}
           <div className="lg:col-span-5">
-            <TiltCard maxTilt={6}>
+            <TiltCard maxTilt={5}>
               <div
+                role="button"
+                tabIndex={0}
                 onClick={() => likeAGirlAlbum && onSelectRelease(likeAGirlAlbum)}
-                className="cursor-pointer group rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-secondary)]/90 backdrop-blur-md p-5 shadow-2xl space-y-4"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    likeAGirlAlbum && onSelectRelease(likeAGirlAlbum);
+                  }
+                }}
+                aria-label="Explore DANA’s upcoming album Like A Girl"
+                className="cursor-pointer group relative aspect-[4/5] w-full max-w-[440px] lg:max-w-none mx-auto rounded-2xl overflow-hidden border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl"
               >
-                <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-widest text-[var(--text-muted)]">
-                  <span>Spring 2027 Release</span>
-                  <span className="text-[var(--accent)] font-semibold">Limited Colored Vinyl / CD</span>
-                </div>
+                <img
+                  src={ARTIST_MEDIA.heroPortrait}
+                  alt="DANA (Dana Burkhard) official portrait for the Like A Girl era"
+                  referrerPolicy="no-referrer"
+                  className="fx-photo-grade w-full h-full object-cover object-top"
+                />
 
-                <div className="relative aspect-square w-full rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
-                  <img
-                    src={ARTIST_MEDIA.tearyEyedVinyl}
-                    alt="DANA limited marbled vinyl and songwriting notebook session"
-                    referrerPolicy="no-referrer"
-                    className="fx-photo-grade w-full h-full object-cover"
-                  />
-                </div>
+                <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent pointer-events-none" />
 
-                <div className="flex items-end justify-between gap-4">
-                  <div>
-                    <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
-                      &laquo;Like A Girl&raquo;
-                    </h2>
-                    <p className="text-xs text-[var(--text-secondary)]">
-                      3rd Album · Mühle Hunziken Release Show 30.04.2027
-                    </p>
+                <div className="absolute inset-x-0 bottom-0 p-5 sm:p-6 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-mono tracking-wider text-amber-300">
+                    <span>Spring 2027 · 3rd Studio Album</span>
+                    <span className="text-white/75">&copy; Andrin Fretz</span>
                   </div>
-                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent)] shrink-0">
-                    <span>Details</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </span>
+
+                  <div className="flex items-end justify-between gap-4">
+                    <div>
+                      <h2 className="font-display text-2xl sm:text-3xl font-semibold text-white group-hover:text-[var(--accent-hover)] transition-colors">
+                        &laquo;Like A Girl&raquo;
+                      </h2>
+                      <p className="text-xs text-white/85">
+                        Album Release Show · Mühle Hunziken 30.04.2027
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-white group-hover:text-[var(--accent-hover)] transition-colors shrink-0 whitespace-nowrap">
+                      <span>Explore</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
                 </div>
               </div>
             </TiltCard>
           </div>
         </div>
-
-        <p className="relative z-10 px-6 pb-4 sm:px-10 text-[10px] font-mono text-[var(--text-muted)]">
-          Photo: &copy; Andrin Fretz
-        </p>
       </section>
 
       {/* PRESS ACCLAIM PULL-QUOTE (DER BUND) */}

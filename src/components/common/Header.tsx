@@ -36,20 +36,15 @@ export const Header: React.FC<HeaderProps> = ({ currentRoute, navigate }) => {
 
   return (
     <header className="sticky top-0 z-40 w-full border-b border-[var(--border-subtle)] bg-[var(--bg-glass)] backdrop-blur-xl transition-colors">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-        {/* Zone 1: Editorial Wordmark */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
+        {/* Zone 1: Single-element Editorial Wordmark */}
         <a
           href="/"
           onClick={(e) => handleLinkClick(e, '/')}
-          className="flex items-baseline gap-2.5 text-left group focus:outline-none shrink-0"
+          className="font-display text-2xl sm:text-[26px] font-bold tracking-tight text-[var(--text-primary)] hover:text-[var(--accent)] transition-colors whitespace-nowrap shrink-0 focus:outline-none"
           aria-label="DANA Official Home"
         >
-          <span className="font-display text-2xl font-semibold tracking-tight text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors whitespace-nowrap">
-            DANA
-          </span>
-          <span className="hidden sm:inline text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--text-muted)] whitespace-nowrap">
-            Biel/Bienne · CH
-          </span>
+          DANA
         </a>
 
         {/* Zone 2: Primary Navigation (6 crawlable sitelink sections) */}

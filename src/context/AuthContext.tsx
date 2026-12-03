@@ -11,7 +11,7 @@ import {
   signOut as fbSignOut,
 } from 'firebase/auth';
 import { doc, getDoc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
-import { auth, db } from '../firebase/config';
+import { auth, checkFirestoreConnection, db } from '../firebase/config';
 import { Member, UserRole } from '../types/database';
 
 export type ThemeAtmosphere = 'adaptive' | 'vinyl' | 'biel' | 'montreux';
@@ -551,30 +551,44 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
-    const docRef = doc(db, 'members', firebaseUser.uid);
-    const unsubMember = onSnapshot(
-      docRef,
-      (snap) => {
-        if (snap.exists()) {
-          const data = snap.data() as Member;
-          setMemberProfile(data);
-          if (data.confirmed18Plus) {
-            setIs18PlusConfirmed(true);
-          }
-          if (data.cityId && !localStorage.getItem('dana_selected_city')) {
-            setSelectedCityId(data.cityId);
-          }
-          setRole(adminActive ? 'super_admin' : data.role || 'member');
-        } else {
-          setRole(adminActive ? 'super_admin' : 'member');
-        }
-      },
-      (err) => {
-        console.warn('Member profile listener warning:', err.message);
-      }
-    );
+    let cancelled = false;
+    let unsubMember: (() => void) | null = null;
 
-    return () => unsubMember();
+    checkFirestoreConnection()
+      .then((connected) => {
+        if (cancelled || !connected) {
+          setRole(adminActive ? 'super_admin' : 'member');
+          return;
+        }
+        const docRef = doc(db, 'members', firebaseUser.uid);
+        unsubMember = onSnapshot(
+          docRef,
+          (snap) => {
+            if (snap.exists()) {
+              const data = snap.data() as Member;
+              setMemberProfile(data);
+              if (data.confirmed18Plus) {
+                setIs18PlusConfirmed(true);
+              }
+              if (data.cityId && !localStorage.getItem('dana_selected_city')) {
+                setSelectedCityId(data.cityId);
+              }
+              setRole(adminActive ? 'super_admin' : data.role || 'member');
+            } else {
+              setRole(adminActive ? 'super_admin' : 'member');
+            }
+          },
+          (err) => {
+            console.warn('Member profile listener warning:', err.message);
+          }
+        );
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      if (unsubMember) unsubMember();
+    };
   }, [firebaseUser?.uid, serverUser, adminToken, localAdminUnlocked]);
 
   const signInWithServer = async (cleanEmail: string, pass: string, rememberMe: boolean) => {
