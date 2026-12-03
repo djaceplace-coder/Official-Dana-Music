@@ -194,6 +194,16 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <span>Stream &ldquo;{latestRelease?.title || 'Somewhere'}&rdquo;</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
+
+              {!currentUser && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/signin')}
+                  className="text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] px-3 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/50 hover:border-[var(--border-strong)] transition-colors whitespace-nowrap shrink-0"
+                >
+                  Member Sign In
+                </button>
+              )}
             </div>
 
             {/* Verified Career Milestones */}

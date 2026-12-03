@@ -87,13 +87,22 @@ export const Header: React.FC<HeaderProps> = ({ currentRoute, navigate }) => {
               <span>Diary Hub</span>
             </a>
           ) : (
-            <a
-              href="/signup"
-              onClick={(e) => handleLinkClick(e, '/signup')}
-              className="fx-tactile px-4 py-2 text-xs font-semibold rounded-lg bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] whitespace-nowrap shrink-0"
-            >
-              Join Diary Club
-            </a>
+            <div className="flex items-center gap-2 shrink-0">
+              <a
+                href="/signin"
+                onClick={(e) => handleLinkClick(e, '/signin')}
+                className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] px-2.5 py-2 whitespace-nowrap hidden sm:inline-flex"
+              >
+                Sign In
+              </a>
+              <a
+                href="/signup"
+                onClick={(e) => handleLinkClick(e, '/signup')}
+                className="fx-tactile px-4 py-2 text-xs font-semibold rounded-lg bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] whitespace-nowrap shrink-0"
+              >
+                Join Diary Club
+              </a>
+            </div>
           )}
 
           <button
