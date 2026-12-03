@@ -737,71 +737,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         localStorage.removeItem('dana_remembered_email');
         setRememberedEmail('');
       }
-      return;
     } catch (serverErr) {
-      try {
-        await setPersistence(
-          auth,
-          rememberMe ? browserLocalPersistence : browserSessionPersistence
-        );
-        const cred = await createUserWithEmailAndPassword(auth, cleanEmail, pass);
-        const uid = cred.user.uid;
-
-        if (cleanName) {
-          await updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
-        }
-
-        const now = new Date().toISOString();
-        const newMember: Member = {
-          uid,
-          email: cleanEmail,
-          displayName: cleanName || cleanEmail.split('@')[0] || 'Diary Club Member',
-          role: 'member',
-          ...(cityId ? { cityId } : {}),
-          segments: segments.length > 0 ? segments : ['diary_club'],
-          confirmed18Plus: is18PlusConfirmed,
-          ...(is18PlusConfirmed ? { confirmed18PlusAt: now } : {}),
-          language: 'en',
-          notificationPrefs: {
-            shows: true,
-            presales: true,
-            music: true,
-            offers: false,
-            messages: true,
-          },
-          status: 'active',
-          lastLoginAt: now,
-          createdAt: now,
-        };
-
-        await setDoc(doc(db, 'members', uid), newMember, { merge: true }).catch(() => {});
-        syncMemberToServerBestEffort({
-          uid,
-          email: cleanEmail,
-          displayName: newMember.displayName,
-          cityId,
-          segments: newMember.segments,
-          confirmed18Plus: is18PlusConfirmed,
-        });
-
-        setMemberProfile(newMember);
-        if (cityId) {
-          setSelectedCityId(cityId);
-        }
-        if (rememberMe) {
-          localStorage.setItem('dana_remembered_email', cleanEmail);
-          setRememberedEmail(cleanEmail);
-        } else {
-          localStorage.removeItem('dana_remembered_email');
-          setRememberedEmail('');
-        }
-      } catch (fbErr) {
-        throw new Error(
-          serverErr instanceof Error && serverErr.message && !serverErr.message.includes('404')
-            ? serverErr.message
-            : formatFirebaseAuthError(fbErr)
-        );
-      }
+      throw serverErr instanceof Error ? serverErr : new Error('Could not create your account.');
     } finally {
       signingUpRef.current = false;
     }
