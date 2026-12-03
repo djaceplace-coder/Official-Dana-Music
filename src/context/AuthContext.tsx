@@ -684,11 +684,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signIn = async (email: string, pass: string, rememberMe = true) => {
     const cleanEmail = email.trim().toLowerCase();
     try {
-      await setPersistence(
-        auth,
-        rememberMe ? browserLocalPersistence : browserSessionPersistence
-      );
-      await signInWithEmailAndPassword(auth, cleanEmail, pass);
+      await signInWithServer(cleanEmail, pass, rememberMe);
       if (rememberMe) {
         localStorage.setItem('dana_remembered_email', cleanEmail);
         setRememberedEmail(cleanEmail);
@@ -696,19 +692,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         localStorage.removeItem('dana_remembered_email');
         setRememberedEmail('');
       }
-    } catch (err) {
-      const code = (err as { code?: string })?.code || '';
-      if (
-        code === 'auth/operation-not-allowed' ||
-        code === 'auth/invalid-credential' ||
-        code === 'auth/user-not-found' ||
-        code === 'auth/wrong-password' ||
-        code === 'auth/network-request-failed'
-      ) {
-        await signInWithServer(cleanEmail, pass, rememberMe);
-        return;
+      return;
+    } catch (serverErr) {
+      try {
+        await setPersistence(
+          auth,
+          rememberMe ? browserLocalPersistence : browserSessionPersistence
+        );
+        await signInWithEmailAndPassword(auth, cleanEmail, pass);
+        if (rememberMe) {
+          localStorage.setItem('dana_remembered_email', cleanEmail);
+          setRememberedEmail(cleanEmail);
+        } else {
+          localStorage.removeItem('dana_remembered_email');
+          setRememberedEmail('');
+        }
+      } catch (fbErr) {
+        throw new Error(
+          serverErr instanceof Error && serverErr.message && !serverErr.message.includes('404')
+            ? serverErr.message
+            : formatFirebaseAuthError(fbErr)
+        );
       }
-      throw new Error(formatFirebaseAuthError(err));
     }
   };
 
@@ -724,54 +729,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const cleanName = name.trim();
     signingUpRef.current = true;
     try {
-      await setPersistence(
-        auth,
-        rememberMe ? browserLocalPersistence : browserSessionPersistence
-      );
-      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, pass);
-      const uid = cred.user.uid;
-
-      if (cleanName) {
-        await updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
-      }
-
-      const now = new Date().toISOString();
-      const newMember: Member = {
-        uid,
-        email: cleanEmail,
-        displayName: cleanName || cleanEmail.split('@')[0] || 'Diary Club Member',
-        role: 'member',
-        ...(cityId ? { cityId } : {}),
-        segments: segments.length > 0 ? segments : ['diary_club'],
-        confirmed18Plus: is18PlusConfirmed,
-        ...(is18PlusConfirmed ? { confirmed18PlusAt: now } : {}),
-        language: 'en',
-        notificationPrefs: {
-          shows: true,
-          presales: true,
-          music: true,
-          offers: false,
-          messages: true,
-        },
-        status: 'active',
-        lastLoginAt: now,
-        createdAt: now,
-      };
-
-      await setDoc(doc(db, 'members', uid), newMember, { merge: true }).catch(() => {});
-      syncMemberToServerBestEffort({
-        uid,
-        email: cleanEmail,
-        displayName: newMember.displayName,
-        cityId,
-        segments: newMember.segments,
-        confirmed18Plus: is18PlusConfirmed,
-      });
-
-      setMemberProfile(newMember);
-      if (cityId) {
-        setSelectedCityId(cityId);
-      }
+      await signUpWithServer(cleanEmail, pass, cleanName, cityId, segments, rememberMe);
       if (rememberMe) {
         localStorage.setItem('dana_remembered_email', cleanEmail);
         setRememberedEmail(cleanEmail);
@@ -779,13 +737,71 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         localStorage.removeItem('dana_remembered_email');
         setRememberedEmail('');
       }
-    } catch (err) {
-      const code = (err as { code?: string })?.code || '';
-      if (code === 'auth/operation-not-allowed' || code === 'auth/network-request-failed') {
-        await signUpWithServer(cleanEmail, pass, cleanName, cityId, segments, rememberMe);
-        return;
+      return;
+    } catch (serverErr) {
+      try {
+        await setPersistence(
+          auth,
+          rememberMe ? browserLocalPersistence : browserSessionPersistence
+        );
+        const cred = await createUserWithEmailAndPassword(auth, cleanEmail, pass);
+        const uid = cred.user.uid;
+
+        if (cleanName) {
+          await updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
+        }
+
+        const now = new Date().toISOString();
+        const newMember: Member = {
+          uid,
+          email: cleanEmail,
+          displayName: cleanName || cleanEmail.split('@')[0] || 'Diary Club Member',
+          role: 'member',
+          ...(cityId ? { cityId } : {}),
+          segments: segments.length > 0 ? segments : ['diary_club'],
+          confirmed18Plus: is18PlusConfirmed,
+          ...(is18PlusConfirmed ? { confirmed18PlusAt: now } : {}),
+          language: 'en',
+          notificationPrefs: {
+            shows: true,
+            presales: true,
+            music: true,
+            offers: false,
+            messages: true,
+          },
+          status: 'active',
+          lastLoginAt: now,
+          createdAt: now,
+        };
+
+        await setDoc(doc(db, 'members', uid), newMember, { merge: true }).catch(() => {});
+        syncMemberToServerBestEffort({
+          uid,
+          email: cleanEmail,
+          displayName: newMember.displayName,
+          cityId,
+          segments: newMember.segments,
+          confirmed18Plus: is18PlusConfirmed,
+        });
+
+        setMemberProfile(newMember);
+        if (cityId) {
+          setSelectedCityId(cityId);
+        }
+        if (rememberMe) {
+          localStorage.setItem('dana_remembered_email', cleanEmail);
+          setRememberedEmail(cleanEmail);
+        } else {
+          localStorage.removeItem('dana_remembered_email');
+          setRememberedEmail('');
+        }
+      } catch (fbErr) {
+        throw new Error(
+          serverErr instanceof Error && serverErr.message && !serverErr.message.includes('404')
+            ? serverErr.message
+            : formatFirebaseAuthError(fbErr)
+        );
       }
-      throw new Error(formatFirebaseAuthError(err));
     } finally {
       signingUpRef.current = false;
     }
