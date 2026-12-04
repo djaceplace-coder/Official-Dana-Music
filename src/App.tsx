@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { DatabaseProvider, useDatabase } from './context/DatabaseContext';
-import { isOwnerAdminEmail } from './firebase/config';
 import { Header } from './components/common/Header';
 import { Footer } from './components/common/Footer';
 import { CookieConsent } from './components/common/CookieConsent';
@@ -90,8 +89,6 @@ function AppContent() {
     adminLockLoaded,
     isLoading: authLoading,
     openAdminIfUnlocked,
-    sendOwnerVerificationEmail,
-    refreshFirebaseUserStatus,
     signOut,
     atmosphere,
   } = useAuth();
@@ -101,8 +98,6 @@ function AppContent() {
     normalizePath(window.location.pathname || '/')
   );
   const [openingAdmin, setOpeningAdmin] = useState(false);
-  const [ownerVerifyBusy, setOwnerVerifyBusy] = useState(false);
-  const [ownerVerifyMsg, setOwnerVerifyMsg] = useState('');
   const [selectedRelease, setSelectedRelease] = useState<Release | null>(null);
   const [selectedShow, setSelectedShow] = useState<Show | null>(null);
   const [selectedNewsPost, setSelectedNewsPost] = useState<NewsPost | null>(null);
@@ -214,90 +209,21 @@ function AppContent() {
         );
       }
       if (adminAccessDenied) {
-        const isOwnerPendingVerify = Boolean(
-          currentUser?.email && isOwnerAdminEmail(currentUser.email) && !currentUser.emailVerified
-        );
         return (
           <div className="min-h-screen bg-[#0c0a09] text-[#f7f3ec] flex items-center justify-center p-6">
             <div className="max-w-md w-full rounded-2xl border border-white/10 bg-[#151210] p-7 text-center space-y-4">
               <p className="text-[11px] font-mono uppercase tracking-widest text-[#e05a33]">
-                {isOwnerPendingVerify ? 'Owner Verification Required' : 'Role Protection · Access Restricted'}
+                Role Protection · Access Restricted
               </p>
               <h1 className="font-display text-2xl font-semibold text-white">
-                {isOwnerPendingVerify ? 'Verify Owner Email for Admin Access' : 'Management Role Required'}
+                Management Role Required
               </h1>
               <p className="text-xs text-stone-400 leading-relaxed">
-                {isOwnerPendingVerify ? (
-                  <>
-                    Signed in as <code className="text-stone-200">{currentUser?.email}</code>. Verify
-                    your email once so Cloud Firestore Rules unlock full management access.
-                  </>
-                ) : (
-                  <>
-                    You are currently signed in with a standard Diary Club Member account (role:{' '}
-                    <code className="text-stone-200">member</code>). Switch to an authorized
-                    management account to enter the Operations Console.
-                  </>
-                )}
+                You are currently signed in with a standard Diary Club Member account (role:{' '}
+                <code className="text-stone-200">member</code>). Switch to an authorized management
+                session to enter the Operations Console.
               </p>
-              {ownerVerifyMsg && (
-                <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg p-2.5">
-                  {ownerVerifyMsg}
-                </p>
-              )}
               <div className="flex flex-col sm:flex-row gap-2.5 pt-2 justify-center flex-wrap">
-                {isOwnerPendingVerify && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={ownerVerifyBusy}
-                      onClick={async () => {
-                        setOwnerVerifyBusy(true);
-                        setOwnerVerifyMsg('');
-                        try {
-                          await sendOwnerVerificationEmail();
-                          setOwnerVerifyMsg(
-                            `Verification email sent to ${currentUser?.email}. Click the link in your inbox, then press I've Verified.`
-                          );
-                        } catch (err) {
-                          setOwnerVerifyMsg(
-                            err instanceof Error ? err.message : 'Unable to send verification link.'
-                          );
-                        } finally {
-                          setOwnerVerifyBusy(false);
-                        }
-                      }}
-                      className="px-4 py-2.5 rounded-xl bg-amber-500 text-black text-xs font-bold hover:bg-amber-400 disabled:opacity-50"
-                    >
-                      Send Verification Link
-                    </button>
-                    <button
-                      type="button"
-                      disabled={ownerVerifyBusy}
-                      onClick={async () => {
-                        setOwnerVerifyBusy(true);
-                        setOwnerVerifyMsg('');
-                        try {
-                          const ok = await refreshFirebaseUserStatus();
-                          if (!ok) {
-                            setOwnerVerifyMsg(
-                              'Still waiting for verification click in your email inbox.'
-                            );
-                          }
-                        } catch (err) {
-                          setOwnerVerifyMsg(
-                            err instanceof Error ? err.message : 'Unable to refresh status.'
-                          );
-                        } finally {
-                          setOwnerVerifyBusy(false);
-                        }
-                      }}
-                      className="px-4 py-2.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-xs font-semibold hover:bg-emerald-500/20 disabled:opacity-50"
-                    >
-                      I&apos;ve Verified
-                    </button>
-                  </>
-                )}
                 <button
                   type="button"
                   onClick={() => navigate('/account')}

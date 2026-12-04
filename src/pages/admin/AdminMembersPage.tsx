@@ -9,6 +9,7 @@ import {
   Megaphone,
   MessageSquare,
   Radio,
+  RefreshCw,
   Save,
   Search,
   Send,
@@ -28,6 +29,9 @@ export const AdminMembersPage: React.FC = () => {
     members,
     cities,
     isLiveConnected,
+    isSyncingMembers,
+    lastMemberSyncAt,
+    syncAllRegisteredUsers,
     createMemberFromAdmin,
     updateMemberFromAdmin,
     deleteMemberFromAdmin,
@@ -36,7 +40,7 @@ export const AdminMembersPage: React.FC = () => {
     promptMemberChatFromAdmin,
   } = useDatabase();
 
-  const { lastFirebaseError } = useAuth();
+  const { lastFirebaseError, isFirestoreAdmin } = useAuth();
   const [searchQuery, setSearchQuery] = useState('');
   const [filterRole, setFilterRole] = useState<string>('all');
   const [filterStatus, setFilterStatus] = useState<string>('all');
@@ -48,6 +52,7 @@ export const AdminMembersPage: React.FC = () => {
   const [isCreating, setIsCreating] = useState(false);
   const [formError, setFormError] = useState('');
   const [actionBanner, setActionBanner] = useState('');
+  const [syncWarning, setSyncWarning] = useState('');
 
   // Direct Notification modal state (Single Member)
   const [notifyTarget, setNotifyTarget] = useState<Member | null>(null);
@@ -287,6 +292,27 @@ export const AdminMembersPage: React.FC = () => {
     document.body.removeChild(link);
   };
 
+  const handleSyncAllUsers = async () => {
+    setFormError('');
+    setActionBanner('');
+    setSyncWarning('');
+    const result = await syncAllRegisteredUsers({ connectCloudIfNeeded: !isFirestoreAdmin });
+    if (result.warning) {
+      setSyncWarning(
+        result.totalMembers > 0
+          ? `${result.warning} (${result.totalMembers} registered accounts active.)`
+          : result.warning
+      );
+    } else {
+      setActionBanner(
+        `Synced ${result.totalMembers} registered accounts in real time${
+          result.cloudConnected ? ' (Cloud Firestore + Server live).' : '.'
+        }`
+      );
+      setTimeout(() => setActionBanner(''), 5000);
+    }
+  };
+
   return (
     <div className="space-y-6 max-w-6xl">
       {/* Header */}
@@ -300,11 +326,25 @@ export const AdminMembersPage: React.FC = () => {
             </span>
           </div>
           <p className="text-xs text-gray-400 mt-0.5">
-            Automatically catches every account registered globally. Prompt live chats, issue order invoices, or dispatch targeted/general notifications.
+            Pulls previous and new user signups in real time. Prompt live chats, issue order invoices, or dispatch targeted/general notifications.
+            {lastMemberSyncAt && (
+              <span className="ml-2 text-emerald-400/90 font-mono">
+                Last pulled {new Date(lastMemberSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              </span>
+            )}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={isSyncingMembers}
+            onClick={handleSyncAllUsers}
+            className="px-3.5 py-2 text-xs font-bold rounded-md border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 transition-colors flex items-center space-x-1.5 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isSyncingMembers ? 'animate-spin' : ''}`} />
+            <span>{isSyncingMembers ? 'Syncing...' : 'Sync All Users'}</span>
+          </button>
           <button
             onClick={() => setShowBroadcastModal(true)}
             className="px-3 py-2 text-xs font-bold rounded-md border border-amber-500/40 bg-[#1F222E] text-amber-400 hover:bg-[#2A2E3D] transition-colors flex items-center space-x-1.5"
@@ -333,6 +373,23 @@ export const AdminMembersPage: React.FC = () => {
         <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-400 flex items-center space-x-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{actionBanner}</span>
+        </div>
+      )}
+
+      {syncWarning && (
+        <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex items-center justify-between gap-2">
+          <div className="flex items-center space-x-2">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>{syncWarning}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSyncWarning('')}
+            className="text-amber-300 hover:text-white"
+            aria-label="Dismiss sync warning"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
@@ -960,8 +1017,23 @@ export const AdminMembersPage: React.FC = () => {
               })
             ) : (
               <tr>
-                <td colSpan={6} className="p-8 text-center text-gray-400">
-                  No accounts match the current search filter.
+                <td colSpan={6} className="p-8 text-center text-gray-400 space-y-3">
+                  <p>
+                    {members.length === 0
+                      ? 'No accounts loaded yet. Click Sync All Users to pull all previous and new registrations.'
+                      : 'No accounts match the current search filter.'}
+                  </p>
+                  {members.length === 0 && (
+                    <button
+                      type="button"
+                      disabled={isSyncingMembers}
+                      onClick={handleSyncAllUsers}
+                      className="px-4 py-2 text-xs font-bold rounded-md bg-amber-500 text-black hover:bg-amber-400 inline-flex items-center space-x-1.5 disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isSyncingMembers ? 'animate-spin' : ''}`} />
+                      <span>{isSyncingMembers ? 'Syncing Users...' : 'Sync All Users'}</span>
+                    </button>
+                  )}
                 </td>
               </tr>
             )}

@@ -1,15 +1,15 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import {
   EmailAuthProvider,
+  GoogleAuthProvider,
   User,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
   reauthenticateWithCredential,
-  reload,
-  sendEmailVerification,
   sendPasswordResetEmail,
   setPersistence,
   signInWithEmailAndPassword,
+  signInWithPopup,
   signOut as fbSignOut,
   updatePassword,
   updateProfile,
@@ -19,7 +19,6 @@ import {
 import { doc, getDoc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
 import {
   auth,
-  checkFirestoreConnection,
   db,
   isOwnerAdminEmail,
 } from '../firebase/config';
@@ -99,9 +98,12 @@ interface AuthContextType {
   sendPasswordReset: (email: string) => Promise<void>;
   changeUserPassword: (newPassword: string, currentPassword?: string) => Promise<void>;
   signOut: () => Promise<void>;
-  connectFirestoreAdmin: (email: string, password: string) => Promise<void>;
-  sendOwnerVerificationEmail: () => Promise<void>;
-  refreshFirebaseUserStatus: () => Promise<boolean>;
+  syncFirestoreWithOneClick: () => Promise<{
+    email: string | null;
+    uid: string;
+    verified: boolean;
+  }>;
+  ensureServerAdminSession: () => Promise<string | null>;
   openAdminIfUnlocked: () => Promise<boolean>;
   unlockAdminWithPassword: (password: string) => Promise<void>;
   recoverAdminWithWord: (
@@ -745,56 +747,45 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
-    let cancelled = false;
-    let unsubMember: (() => void) | null = null;
-    let unsubAdmin: (() => void) | null = null;
-
-    checkFirestoreConnection()
-      .then((connected) => {
-        if (cancelled || !connected) return;
-
-        const memberRef = doc(db, 'members', firebaseUser.uid);
-        unsubMember = onSnapshot(
-          memberRef,
-          (snap) => {
-            if (snap.exists()) {
-              const data = snap.data() as Member;
-              setMemberProfile(data);
-              if (data.confirmed18Plus) {
-                setIs18PlusConfirmed(true);
-              }
-              if (data.cityId && !localStorage.getItem('dana_selected_city')) {
-                setSelectedCityIdState(data.cityId);
-              }
-              setRole(data.role || 'member');
-            }
-          },
-          (err) => {
-            reportNonFatalFirestoreError(
-              err,
-              OperationType.GET,
-              `members/${firebaseUser.uid}`
-            );
+    const memberRef = doc(db, 'members', firebaseUser.uid);
+    const unsubMember = onSnapshot(
+      memberRef,
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as Member;
+          setMemberProfile(data);
+          if (data.confirmed18Plus) {
+            setIs18PlusConfirmed(true);
           }
-        );
-
-        const adminRef = doc(db, 'admins', firebaseUser.uid);
-        unsubAdmin = onSnapshot(
-          adminRef,
-          (snap) => {
-            setHasAdminDoc(snap.exists());
-          },
-          () => {
-            setHasAdminDoc(false);
+          if (data.cityId && !localStorage.getItem('dana_selected_city')) {
+            setSelectedCityIdState(data.cityId);
           }
+          setRole(data.role || 'member');
+        }
+      },
+      (err) => {
+        reportNonFatalFirestoreError(
+          err,
+          OperationType.GET,
+          `members/${firebaseUser.uid}`
         );
-      })
-      .catch(() => {});
+      }
+    );
+
+    const adminRef = doc(db, 'admins', firebaseUser.uid);
+    const unsubAdmin = onSnapshot(
+      adminRef,
+      (snap) => {
+        setHasAdminDoc(snap.exists());
+      },
+      () => {
+        setHasAdminDoc(false);
+      }
+    );
 
     return () => {
-      cancelled = true;
-      if (unsubMember) unsubMember();
-      if (unsubAdmin) unsubAdmin();
+      unsubMember();
+      unsubAdmin();
     };
   }, [firebaseUser?.uid, serverUser, adminToken, localAdminUnlocked]);
 
@@ -1001,20 +992,69 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const connectFirestoreAdmin = async (email: string, password: string) => {
+  const syncFirestoreWithOneClick = async (): Promise<{
+    email: string | null;
+    uid: string;
+    verified: boolean;
+  }> => {
     clearLastFirebaseError();
-    const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail || !password) {
-      throw new Error('Please enter your admin email and password.');
-    }
     try {
       await setPersistence(auth, browserLocalPersistence);
-      const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
-      await ensureFirestoreMemberProfile(cred.user, { event: 'signin' });
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({
+        prompt: 'select_account',
+        login_hint: 'adereraadenike@gmail.com',
+      });
+      const cred = await signInWithPopup(auth, provider);
+      const user = cred.user;
+      const cleanEmail = (user.email || '').trim().toLowerCase();
+      const isOwner = isOwnerAdminEmail(cleanEmail) && Boolean(user.emailVerified);
+
+      let hasAdminRecord = false;
+      if (isOwner) {
+        await setDoc(
+          doc(db, 'admins', user.uid),
+          {
+            email: cleanEmail,
+            role: 'super_admin',
+            grantedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        ).catch(() => {});
+        hasAdminRecord = true;
+      } else {
+        const adminSnap = await getDoc(doc(db, 'admins', user.uid)).catch(() => null);
+        hasAdminRecord = Boolean(adminSnap?.exists());
+      }
+
+      if (!isOwner && !hasAdminRecord) {
+        throw new Error(
+          `Signed in as ${user.email || 'this Google account'}, which is not an authorized Owner/Staff Admin in Firestore Rules. Please choose adereraadenike@gmail.com.`
+        );
+      }
+
+      setFirebaseUser(user);
+      setHasAdminDoc(hasAdminRecord);
       setAuthRefreshTick((t) => t + 1);
+      await ensureFirestoreMemberProfile(user, { event: 'signin' });
+
+      return {
+        email: user.email,
+        uid: user.uid,
+        verified: Boolean(user.emailVerified),
+      };
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
-      const message = formatFirebaseErrorMessage(err);
+      let message = formatFirebaseErrorMessage(err);
+      if (code === 'auth/popup-blocked') {
+        message =
+          'Browser blocked the one-click sync window. Allow popups for this site and click Sync again.';
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        message = 'One-click sync window was closed before completing.';
+      } else if (code === 'auth/operation-not-allowed') {
+        message =
+          'Enable Google sign-in once in Firebase Console (Authentication -> Sign-in method -> Google) to use 1-click Cloud Sync.';
+      }
       emitFirebaseDiagnostic({
         source: 'auth',
         code,
@@ -1024,43 +1064,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const sendOwnerVerificationEmail = async () => {
-    clearLastFirebaseError();
-    if (!auth.currentUser) {
-      throw new Error('Sign in with your owner email first to send the verification link.');
-    }
+  const ensureServerAdminSession = async (): Promise<string | null> => {
+    if (adminToken) return adminToken;
     try {
-      await sendEmailVerification(auth.currentUser);
-    } catch (err) {
-      const message = formatFirebaseErrorMessage(err);
-      emitFirebaseDiagnostic({
-        source: 'auth',
-        code: (err as { code?: string })?.code,
-        message,
-      });
-      throw new Error(message);
+      const status = await refreshAdminLockStatus();
+      if (!status.serverAvailable || status.enabled) return null;
+      const res = await apiFetchWithRetry('/api/admin/open-session', { method: 'POST' }, 0);
+      if (res.ok && isJsonResponse(res)) {
+        const data = (await res.json()) as {
+          authenticated?: boolean;
+          token?: string;
+          passcodeUpdatedAt?: string | null;
+        };
+        if (data.authenticated && data.token) {
+          setAdminToken(data.token);
+          setLocalAdminUnlocked(true);
+          setAdminPasscodeUpdatedAt(data.passcodeUpdatedAt || null);
+          setRole('super_admin');
+          return data.token;
+        }
+      }
+    } catch {
+      // Static Vercel host
     }
-  };
-
-  const refreshFirebaseUserStatus = async (): Promise<boolean> => {
-    clearLastFirebaseError();
-    if (!auth.currentUser) return false;
-    try {
-      await reload(auth.currentUser);
-      await auth.currentUser.getIdToken(true);
-      setFirebaseUser(auth.currentUser);
-      setAuthRefreshTick((t) => t + 1);
-      await ensureFirestoreMemberProfile(auth.currentUser, { event: 'signin' });
-      return Boolean(auth.currentUser.emailVerified);
-    } catch (err) {
-      const message = formatFirebaseErrorMessage(err);
-      emitFirebaseDiagnostic({
-        source: 'auth',
-        code: (err as { code?: string })?.code,
-        message,
-      });
-      throw new Error(message);
-    }
+    return null;
   };
 
   const sendPasswordReset = async (email: string) => {
@@ -1811,9 +1838,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         sendPasswordReset,
         changeUserPassword,
         signOut,
-        connectFirestoreAdmin,
-        sendOwnerVerificationEmail,
-        refreshFirebaseUserStatus,
+        syncFirestoreWithOneClick,
+        ensureServerAdminSession,
         openAdminIfUnlocked,
         unlockAdminWithPassword,
         recoverAdminWithWord,

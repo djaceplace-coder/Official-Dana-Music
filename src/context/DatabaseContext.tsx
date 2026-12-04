@@ -15,7 +15,7 @@ import {
   QuerySnapshot,
 } from 'firebase/firestore';
 import { createUserWithEmailAndPassword, updateProfile as fbUpdateProfile } from 'firebase/auth';
-import { auth, checkFirestoreConnection, db, withSecondaryAuth } from '../firebase/config';
+import { auth, checkFirestoreConnection, db, isOwnerAdminEmail, withSecondaryAuth } from '../firebase/config';
 import {
   OperationType,
   formatFirebaseErrorMessage,
@@ -112,6 +112,17 @@ interface DatabaseContextType {
   orderModalPayload: OrderModalPayload | null;
   loading: boolean;
   isLiveConnected: boolean;
+  isSyncingMembers: boolean;
+  lastMemberSyncAt: string | null;
+  syncAllRegisteredUsers: (options?: {
+    connectCloudIfNeeded?: boolean;
+  }) => Promise<{
+    totalMembers: number;
+    cloudCount: number;
+    serverCount: number;
+    cloudConnected: boolean;
+    warning?: string;
+  }>;
   openOrderRequest: (payload: OrderModalPayload) => void;
   closeOrderRequest: () => void;
   submitOrderRequest: (
@@ -232,6 +243,8 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     adminToken,
     fanToken,
     isLoading: authLoading,
+    syncFirestoreWithOneClick,
+    ensureServerAdminSession,
   } = useAuth();
   const [artistProfile, setArtistProfile] = useState<ArtistProfile>(SEED_ARTIST_PROFILE);
   const [releases, setReleases] = useState<Release[]>(SEED_RELEASES);
@@ -253,6 +266,8 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [orderModalPayload, setOrderModalPayload] = useState<OrderModalPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [isLiveConnected, setIsLiveConnected] = useState(false);
+  const [isSyncingMembers, setIsSyncingMembers] = useState(false);
+  const [lastMemberSyncAt, setLastMemberSyncAt] = useState<string | null>(null);
 
   const hasAutoSyncedRef = useRef(false);
   const catalogHydratedRef = useRef(false);
@@ -585,7 +600,7 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return;
     }
 
-    if (!isLiveConnected || authLoading || !auth.currentUser) {
+    if (authLoading || !auth.currentUser) {
       return;
     }
 
@@ -596,8 +611,29 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         onSnapshot(
           collection(db, 'members'),
           (snapshot) => {
+            setIsLiveConnected(true);
             const items = snapshot.docs
-              .map((d) => ({ uid: d.id, ...d.data() } as Member))
+              .map((d) => {
+                const raw = d.data() as Partial<Member>;
+                return {
+                  ...raw,
+                  uid: raw.uid || d.id,
+                  displayName: raw.displayName || raw.email?.split('@')[0] || 'Diary Club Member',
+                  role: raw.role || 'member',
+                  status: raw.status || 'active',
+                  segments: Array.isArray(raw.segments) ? raw.segments : ['diary_club'],
+                  notificationPrefs: raw.notificationPrefs || {
+                    shows: true,
+                    presales: true,
+                    music: true,
+                    offers: false,
+                    messages: true,
+                  },
+                  confirmed18Plus: Boolean(raw.confirmed18Plus),
+                  language: raw.language || 'en',
+                  createdAt: raw.createdAt || raw.lastLoginAt || '',
+                } as Member;
+              })
               .filter((m) => !LEGACY_MEMBER_SET.has(m.uid));
             setMembers((prev) => {
               const map = new Map<string, Member>();
@@ -784,7 +820,336 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [currentUser?.uid, currentUser?.email, isFirestoreAdmin, isLiveConnected, authLoading]);
+  }, [currentUser?.uid, currentUser?.email, isFirestoreAdmin, authLoading]);
+
+  const normalizeFirestoreMember = (id: string, raw: Partial<Member>): Member => ({
+    ...raw,
+    uid: raw.uid || id,
+    displayName: raw.displayName || raw.email?.split('@')[0] || 'Diary Club Member',
+    role: raw.role || 'member',
+    status: raw.status || 'active',
+    segments: Array.isArray(raw.segments) ? raw.segments : ['diary_club'],
+    notificationPrefs: raw.notificationPrefs || {
+      shows: true,
+      presales: true,
+      music: true,
+      offers: false,
+      messages: true,
+    },
+    confirmed18Plus: Boolean(raw.confirmed18Plus),
+    language: raw.language || 'en',
+    createdAt: raw.createdAt || raw.lastLoginAt || '',
+  });
+
+  const syncAllRegisteredUsers = async (options?: {
+    connectCloudIfNeeded?: boolean;
+  }): Promise<{
+    totalMembers: number;
+    cloudCount: number;
+    serverCount: number;
+    cloudConnected: boolean;
+    warning?: string;
+  }> => {
+    setIsSyncingMembers(true);
+    let cloudWarning: string | undefined;
+    let cloudMembers: Member[] = [];
+    let serverMembers: Member[] = [];
+    let cloudConnected = isFirestoreAdmin;
+
+    try {
+      const activeToken = adminToken || (await ensureServerAdminSession());
+
+      if (options?.connectCloudIfNeeded && !cloudConnected) {
+        try {
+          await syncFirestoreWithOneClick();
+          cloudConnected = true;
+          setIsLiveConnected(true);
+        } catch (err) {
+          cloudWarning = err instanceof Error ? err.message : 'Cloud sync popup did not complete.';
+        }
+      }
+
+      if (!cloudConnected && auth.currentUser) {
+        const emailLower = (auth.currentUser.email || '').trim().toLowerCase();
+        const isOwner = isOwnerAdminEmail(emailLower) && Boolean(auth.currentUser.emailVerified);
+        if (isOwner) {
+          cloudConnected = true;
+        } else {
+          const admSnap = await getDoc(doc(db, 'admins', auth.currentUser.uid)).catch(() => null);
+          if (admSnap?.exists()) {
+            cloudConnected = true;
+          }
+        }
+      }
+
+      // 1) Pull authoritative Express server stores (if running on AI Studio / Node server)
+      if (activeToken) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+        try {
+          const headers = { Authorization: `Bearer ${activeToken}` };
+          const [membersRes, logsRes, ordersRes, inqRes, chatsRes, notifRes] =
+            await Promise.allSettled([
+              fetch('/api/admin/members', { headers, signal: controller.signal }),
+              fetch('/api/audit-logs', { headers, signal: controller.signal }),
+              fetch('/api/orders', { headers, signal: controller.signal }),
+              fetch('/api/inquiries', { headers, signal: controller.signal }),
+              fetch('/api/chats', { headers, signal: controller.signal }),
+              fetch('/api/notifications', { headers, signal: controller.signal }),
+            ]);
+
+          const safeJson = async <T,>(
+            r: PromiseSettledResult<Response>
+          ): Promise<T | null> => {
+            if (r.status !== 'fulfilled' || !r.value.ok) return null;
+            const ct = (r.value.headers.get('content-type') || '').toLowerCase();
+            if (!ct.includes('application/json')) return null;
+            return (await r.value.json().catch(() => null)) as T | null;
+          };
+
+          const mData = await safeJson<{ members?: Member[] }>(membersRes);
+          if (Array.isArray(mData?.members)) {
+            serverMembers = mData.members.filter((m) => !LEGACY_MEMBER_SET.has(m.uid));
+          }
+          const lData = await safeJson<{ logs?: AuditLogEntry[] }>(logsRes);
+          if (Array.isArray(lData?.logs)) {
+            setAuditLogs((prev) => {
+              const map = new Map<string, AuditLogEntry>();
+              lData.logs!.forEach((l) => map.set(l.id, l));
+              prev.forEach((l) => {
+                if (!map.has(l.id)) map.set(l.id, l);
+              });
+              return Array.from(map.values()).sort((a, b) =>
+                (b.timestamp || '').localeCompare(a.timestamp || '')
+              );
+            });
+          }
+          const oData = await safeJson<{ orders?: OrderRequest[] }>(ordersRes);
+          if (Array.isArray(oData?.orders)) {
+            setOrders((prev) => {
+              const map = new Map<string, OrderRequest>();
+              oData.orders!.forEach((o) => map.set(o.id, o));
+              prev.forEach((o) => {
+                if (!map.has(o.id)) map.set(o.id, o);
+              });
+              return Array.from(map.values()).sort((a, b) =>
+                (b.createdAt || '').localeCompare(a.createdAt || '')
+              );
+            });
+          }
+          const iData = await safeJson<{ inquiries?: Inquiry[] }>(inqRes);
+          if (Array.isArray(iData?.inquiries)) {
+            setInquiries((prev) => {
+              const map = new Map<string, Inquiry>();
+              iData.inquiries!.forEach((i) => map.set(i.id, i));
+              prev.forEach((i) => {
+                if (!map.has(i.id)) map.set(i.id, i);
+              });
+              return Array.from(map.values()).sort((a, b) =>
+                (b.createdAt || '').localeCompare(a.createdAt || '')
+              );
+            });
+          }
+          const cData = await safeJson<{ conversations?: Conversation[] }>(chatsRes);
+          if (Array.isArray(cData?.conversations)) {
+            setConversations((prev) => {
+              const map = new Map<string, Conversation>();
+              cData.conversations!.forEach((c) => map.set(c.id, c));
+              prev.forEach((c) => {
+                if (!map.has(c.id)) map.set(c.id, c);
+              });
+              return Array.from(map.values()).sort((a, b) =>
+                (b.lastMessageAt || b.createdAt || '').localeCompare(
+                  a.lastMessageAt || a.createdAt || ''
+                )
+              );
+            });
+          }
+          const nData = await safeJson<{ notifications?: NotificationItem[] }>(notifRes);
+          if (Array.isArray(nData?.notifications)) {
+            setNotifications((prev) => {
+              const map = new Map<string, NotificationItem>();
+              nData.notifications!.forEach((n) => map.set(n.id, n));
+              prev.forEach((n) => {
+                if (!map.has(n.id)) map.set(n.id, n);
+              });
+              return Array.from(map.values()).sort((a, b) =>
+                (b.createdAt || '').localeCompare(a.createdAt || '')
+              );
+            });
+          }
+        } catch {
+          // Server unreachable on static Vercel deployment
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
+      // 2) Explicitly pull Cloud Firestore collections so all historical + new records appear immediately
+      if (cloudConnected && auth.currentUser) {
+        const [mRes, aRes, oRes, iRes, cRes, nRes] = await Promise.allSettled([
+          getDocs(collection(db, 'members')),
+          getDocs(collection(db, 'audit_log')),
+          getDocs(collection(db, 'orders')),
+          getDocs(collection(db, 'inquiries')),
+          getDocs(collection(db, 'conversations')),
+          getDocs(collection(db, 'notifications')),
+        ]);
+
+        if (mRes.status === 'fulfilled') {
+          setIsLiveConnected(true);
+          cloudMembers = mRes.value.docs
+            .map((d) => normalizeFirestoreMember(d.id, d.data() as Partial<Member>))
+            .filter((m) => !LEGACY_MEMBER_SET.has(m.uid));
+        } else {
+          cloudWarning = cloudWarning || formatFirebaseErrorMessage(mRes.reason);
+        }
+
+        if (aRes.status === 'fulfilled') {
+          const cloudLogs = aRes.value.docs.map(
+            (d) => ({ id: d.id, ...d.data() } as AuditLogEntry)
+          );
+          setAuditLogs((prev) => {
+            const map = new Map<string, AuditLogEntry>();
+            prev.forEach((l) => map.set(l.id, l));
+            cloudLogs.forEach((l) => map.set(l.id, l));
+            return Array.from(map.values()).sort((a, b) =>
+              (b.timestamp || '').localeCompare(a.timestamp || '')
+            );
+          });
+        }
+
+        if (oRes.status === 'fulfilled') {
+          const cloudOrders = oRes.value.docs.map(
+            (d) => ({ id: d.id, ...d.data() } as OrderRequest)
+          );
+          setOrders((prev) => {
+            const map = new Map<string, OrderRequest>();
+            prev.forEach((o) => map.set(o.id, o));
+            cloudOrders.forEach((o) => map.set(o.id, o));
+            return Array.from(map.values()).sort((a, b) =>
+              (b.createdAt || '').localeCompare(a.createdAt || '')
+            );
+          });
+        }
+
+        if (iRes.status === 'fulfilled') {
+          const cloudInq = iRes.value.docs.map((d) => ({ id: d.id, ...d.data() } as Inquiry));
+          setInquiries((prev) => {
+            const map = new Map<string, Inquiry>();
+            prev.forEach((i) => map.set(i.id, i));
+            cloudInq.forEach((i) => map.set(i.id, i));
+            return Array.from(map.values()).sort((a, b) =>
+              (b.createdAt || '').localeCompare(a.createdAt || '')
+            );
+          });
+        }
+
+        if (cRes.status === 'fulfilled') {
+          const cloudConvs = cRes.value.docs.map(
+            (d) => ({ id: d.id, ...d.data() } as Conversation)
+          );
+          setConversations((prev) => {
+            const map = new Map<string, Conversation>();
+            prev.forEach((c) => map.set(c.id, c));
+            cloudConvs.forEach((c) => map.set(c.id, c));
+            return Array.from(map.values()).sort((a, b) =>
+              (b.lastMessageAt || b.createdAt || '').localeCompare(
+                a.lastMessageAt || a.createdAt || ''
+              )
+            );
+          });
+        }
+
+        if (nRes.status === 'fulfilled') {
+          const cloudNotifs = nRes.value.docs.map(
+            (d) => ({ id: d.id, ...d.data() } as NotificationItem)
+          );
+          setNotifications((prev) => {
+            const map = new Map<string, NotificationItem>();
+            prev.forEach((n) => map.set(n.id, n));
+            cloudNotifs.forEach((n) => map.set(n.id, n));
+            return Array.from(map.values()).sort((a, b) =>
+              (b.createdAt || '').localeCompare(a.createdAt || '')
+            );
+          });
+        }
+      }
+
+      // 3) Merge Cloud + Server members cleanly without duplicates (deduplicating by uid and normalized email)
+      const mergedByUid = new Map<string, Member>();
+      serverMembers.forEach((m) => mergedByUid.set(m.uid, m));
+      cloudMembers.forEach((m) => mergedByUid.set(m.uid, m));
+
+      let finalTotal = mergedByUid.size;
+      setMembers((prev) => {
+        const nextMap = new Map<string, Member>();
+        prev
+          .filter((m) => !LEGACY_MEMBER_SET.has(m.uid))
+          .forEach((m) => nextMap.set(m.uid, m));
+        mergedByUid.forEach((m, uid) => nextMap.set(uid, m));
+        const sorted = Array.from(nextMap.values()).sort((a, b) =>
+          (b.createdAt || '').localeCompare(a.createdAt || '')
+        );
+        finalTotal = sorted.length;
+        return sorted;
+      });
+
+      // 4) Bidirectional reconciliation between Express and Cloud Firestore when both are active
+      if (cloudConnected && activeToken) {
+        const serverUids = new Set(serverMembers.map((m) => m.uid));
+        const serverEmails = new Set(
+          serverMembers.map((m) => (m.email || '').trim().toLowerCase()).filter(Boolean)
+        );
+        const cloudUids = new Set(cloudMembers.map((m) => m.uid));
+        const cloudEmails = new Set(
+          cloudMembers.map((m) => (m.email || '').trim().toLowerCase()).filter(Boolean)
+        );
+
+        const missingOnServer = cloudMembers.filter(
+          (m) =>
+            m.email &&
+            !serverUids.has(m.uid) &&
+            !serverEmails.has(m.email.trim().toLowerCase())
+        );
+        const missingInCloud = serverMembers.filter(
+          (m) =>
+            m.email &&
+            !cloudUids.has(m.uid) &&
+            !cloudEmails.has(m.email.trim().toLowerCase())
+        );
+
+        await Promise.allSettled([
+          ...missingOnServer.map((m) =>
+            fetch('/api/auth/sync-member', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                uid: m.uid,
+                email: m.email,
+                displayName: m.displayName,
+                cityId: m.cityId,
+                segments: m.segments,
+                confirmed18Plus: m.confirmed18Plus,
+              }),
+            })
+          ),
+          ...missingInCloud.map((m) => setDoc(doc(db, 'members', m.uid), m, { merge: true })),
+        ]);
+      }
+
+      setLastMemberSyncAt(new Date().toISOString());
+      return {
+        totalMembers: finalTotal,
+        cloudCount: cloudMembers.length,
+        serverCount: serverMembers.length,
+        cloudConnected,
+        ...(cloudWarning ? { warning: cloudWarning } : {}),
+      };
+    } finally {
+      setIsSyncingMembers(false);
+    }
+  };
 
   // Authoritative server sync for Members, Chats, Orders, Inquiries, Notifications & Audit Logs
   useEffect(() => {
@@ -796,20 +1161,34 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const syncAllServerStores = async () => {
       const headers = { Authorization: `Bearer ${authToken}` };
 
+      const readJsonIfOk = async <T,>(r: Response): Promise<T | null> => {
+        if (!r.ok) return null;
+        const ct = (r.headers.get('content-type') || '').toLowerCase();
+        if (!ct.includes('application/json')) return null;
+        return (await r.json().catch(() => null)) as T | null;
+      };
+
       if (isAdmin && adminToken) {
         fetch('/api/admin/members', { headers })
-          .then((r) => (r.ok ? r.json() : null))
-          .then((data: { members?: Member[] } | null) => {
+          .then(readJsonIfOk<{ members?: Member[] }>)
+          .then((data) => {
             if (!cancelled && Array.isArray(data?.members)) {
               const cleanServerMembers = data.members.filter((m) => !LEGACY_MEMBER_SET.has(m.uid));
               setMembers((prev) => {
                 const map = new Map<string, Member>();
-                cleanServerMembers.forEach((m) => map.set(m.uid, m));
                 prev
                   .filter((m) => !LEGACY_MEMBER_SET.has(m.uid))
-                  .forEach((m) => {
-                    if (!map.has(m.uid)) map.set(m.uid, m);
-                  });
+                  .forEach((m) => map.set(m.uid, m));
+                cleanServerMembers.forEach((m) => {
+                  const existing = map.get(m.uid);
+                  if (
+                    !existing ||
+                    (m.lastLoginAt || m.createdAt || '') >=
+                      (existing.lastLoginAt || existing.createdAt || '')
+                  ) {
+                    map.set(m.uid, existing ? { ...existing, ...m } : m);
+                  }
+                });
                 return Array.from(map.values()).sort((a, b) =>
                   (b.createdAt || '').localeCompare(a.createdAt || '')
                 );
@@ -819,8 +1198,8 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           .catch(() => {});
 
         fetch('/api/audit-logs', { headers })
-          .then((r) => (r.ok ? r.json() : null))
-          .then((data: { logs?: AuditLogEntry[] } | null) => {
+          .then(readJsonIfOk<{ logs?: AuditLogEntry[] }>)
+          .then((data) => {
             if (!cancelled && Array.isArray(data?.logs)) {
               setAuditLogs((prev) => {
                 const map = new Map<string, AuditLogEntry>();
@@ -838,8 +1217,8 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       fetch('/api/chats', { headers })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data: { conversations?: Conversation[] } | null) => {
+        .then(readJsonIfOk<{ conversations?: Conversation[] }>)
+        .then((data) => {
           if (!cancelled && Array.isArray(data?.conversations)) {
             setConversations((prev) => {
               const map = new Map<string, Conversation>();
@@ -858,8 +1237,8 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         .catch(() => {});
 
       fetch('/api/orders', { headers })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data: { orders?: OrderRequest[] } | null) => {
+        .then(readJsonIfOk<{ orders?: OrderRequest[] }>)
+        .then((data) => {
           if (!cancelled && Array.isArray(data?.orders)) {
             setOrders((prev) => {
               const map = new Map<string, OrderRequest>();
@@ -876,8 +1255,8 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         .catch(() => {});
 
       fetch('/api/inquiries', { headers })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data: { inquiries?: Inquiry[] } | null) => {
+        .then(readJsonIfOk<{ inquiries?: Inquiry[] }>)
+        .then((data) => {
           if (!cancelled && Array.isArray(data?.inquiries)) {
             setInquiries((prev) => {
               const map = new Map<string, Inquiry>();
@@ -894,8 +1273,8 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         .catch(() => {});
 
       fetch('/api/notifications', { headers })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data: { notifications?: NotificationItem[] } | null) => {
+        .then(readJsonIfOk<{ notifications?: NotificationItem[] }>)
+        .then((data) => {
           if (!cancelled && Array.isArray(data?.notifications)) {
             setNotifications((prev) => {
               const map = new Map<string, NotificationItem>();
@@ -919,6 +1298,11 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       clearInterval(timer);
     };
   }, [isAdmin, adminToken, fanToken]);
+
+  useEffect(() => {
+    if (!isAdmin || !isFirestoreAdmin) return;
+    syncAllRegisteredUsers({ connectCloudIfNeeded: false }).catch(() => {});
+  }, [isAdmin, isFirestoreAdmin]);
 
   const logAuditAction = async (
     action: string,
@@ -2261,6 +2645,9 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         orderModalPayload,
         loading,
         isLiveConnected,
+        isSyncingMembers,
+        lastMemberSyncAt,
+        syncAllRegisteredUsers,
         openOrderRequest,
         closeOrderRequest,
         submitOrderRequest,

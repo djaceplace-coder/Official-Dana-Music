@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -7,13 +7,9 @@ import {
   Cloud,
   Disc3,
   ExternalLink,
-  Eye,
-  EyeOff,
   FileCheck,
   Inbox,
-  KeyRound,
   LogOut,
-  Mail,
   MapPin,
   RefreshCw,
   Settings,
@@ -26,7 +22,6 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useDatabase } from '../../context/DatabaseContext';
-import { isOwnerAdminEmail } from '../../firebase/config';
 import { SEOHead } from '../../components/common/SEOHead';
 
 interface AdminLayoutProps {
@@ -43,27 +38,34 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   children,
 }) => {
   const {
-    currentUser,
     isFirestoreAdmin,
     adminToken,
     lockAdminConsole,
     adminLockEnabled,
     lastFirebaseError,
     clearLastFirebaseError,
-    connectFirestoreAdmin,
-    sendOwnerVerificationEmail,
-    refreshFirebaseUserStatus,
-    sendPasswordReset,
+    ensureServerAdminSession,
   } = useAuth();
-  const { copyItems, inquiries, orders, shows, releases, offers, members, merchItems } = useDatabase();
+  const {
+    copyItems,
+    inquiries,
+    orders,
+    shows,
+    releases,
+    offers,
+    members,
+    merchItems,
+    isSyncingMembers,
+    syncAllRegisteredUsers,
+  } = useDatabase();
 
-  const [cloudFormOpen, setCloudFormOpen] = useState(false);
-  const [cloudEmail, setCloudEmail] = useState('adereraadenike@gmail.com');
-  const [cloudPassword, setCloudPassword] = useState('');
-  const [showCloudPassword, setShowCloudPassword] = useState(false);
-  const [cloudLoading, setCloudLoading] = useState(false);
-  const [cloudError, setCloudError] = useState('');
-  const [cloudSuccess, setCloudSuccess] = useState('');
+  const [syncNotice, setSyncNotice] = useState<{ type: 'ok' | 'warn'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!adminToken && !adminLockEnabled) {
+      ensureServerAdminSession().catch(() => {});
+    }
+  }, [adminToken, adminLockEnabled]);
 
   const pendingCopy = copyItems.filter((c) => c.status === 'pending').length;
   const newInquiries = inquiries.filter((i) => i.status === 'new').length;
@@ -93,80 +95,23 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     }
   };
 
-  const isOwnerAwaitingVerify = Boolean(
-    currentUser?.email && isOwnerAdminEmail(currentUser.email) && !currentUser.emailVerified
-  );
-  const showExpandedCloudCard = !isFirestoreAdmin && (!adminToken || cloudFormOpen || isOwnerAwaitingVerify);
-
-  const handleConnectCloud = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setCloudError('');
-    setCloudSuccess('');
-    setCloudLoading(true);
-    try {
-      await connectFirestoreAdmin(cloudEmail, cloudPassword);
-      setCloudPassword('');
-      setCloudSuccess('Connected to Firebase Auth. Live Cloud Firestore sync is ready.');
-      setCloudFormOpen(false);
-    } catch (err) {
-      setCloudError(err instanceof Error ? err.message : 'Unable to connect Firebase Admin session.');
-    } finally {
-      setCloudLoading(false);
-    }
-  };
-
-  const handleSendVerifyEmail = async () => {
-    setCloudError('');
-    setCloudSuccess('');
-    setCloudLoading(true);
-    try {
-      await sendOwnerVerificationEmail();
-      setCloudSuccess(
-        `Verification link sent to ${currentUser?.email}. Click the link in your email, then press Refresh Sync.`
-      );
-    } catch (err) {
-      setCloudError(err instanceof Error ? err.message : 'Unable to send verification link.');
-    } finally {
-      setCloudLoading(false);
-    }
-  };
-
-  const handleRefreshVerify = async () => {
-    setCloudError('');
-    setCloudSuccess('');
-    setCloudLoading(true);
-    try {
-      const verified = await refreshFirebaseUserStatus();
-      if (verified) {
-        setCloudSuccess('Owner email verified! Cloud Firestore live members and audit trail synced.');
-        setCloudFormOpen(false);
-      } else {
-        setCloudError(
-          'Email is not marked verified yet. Open the verification link in your inbox, then click Refresh Sync again.'
-        );
-      }
-    } catch (err) {
-      setCloudError(err instanceof Error ? err.message : 'Could not refresh Firebase status.');
-    } finally {
-      setCloudLoading(false);
-    }
-  };
-
-  const handleResetCloudPwd = async () => {
-    setCloudError('');
-    setCloudSuccess('');
-    if (!cloudEmail.trim()) {
-      setCloudError('Enter your admin email address first.');
-      return;
-    }
-    setCloudLoading(true);
-    try {
-      await sendPasswordReset(cloudEmail.trim());
-      setCloudSuccess(`Password reset email sent to ${cloudEmail.trim()}.`);
-    } catch (err) {
-      setCloudError(err instanceof Error ? err.message : 'Unable to send reset email.');
-    } finally {
-      setCloudLoading(false);
+  const handleSingleButtonSync = async () => {
+    setSyncNotice(null);
+    const result = await syncAllRegisteredUsers({ connectCloudIfNeeded: !isFirestoreAdmin });
+    if (result.warning) {
+      setSyncNotice({
+        type: 'warn',
+        text:
+          result.totalMembers > 0
+            ? `${result.warning} (${result.totalMembers} server accounts loaded.)`
+            : result.warning,
+      });
+    } else {
+      setSyncNotice({
+        type: 'ok',
+        text: `Synced ${result.totalMembers} registered accounts in real time.`,
+      });
+      setTimeout(() => setSyncNotice(null), 5000);
     }
   };
 
@@ -276,159 +221,58 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             </div>
           )}
 
-          {/* Compact AI Studio prompt when Express is active but Cloud Firestore Admin is not signed in */}
-          {!isFirestoreAdmin && adminToken && !showExpandedCloudCard && (
-            <div className="p-3 rounded-xl border border-amber-500/30 bg-[#14161D] flex flex-wrap items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-2 text-gray-300">
-                <Cloud className="w-4 h-4 text-amber-400 shrink-0" />
-                <span>
-                  Local server sync active. Connect your Cloud Firestore Admin email to also stream{' '}
-                  <span className="font-mono text-amber-300">officialdanamusic.online</span> live signups &amp; audit logs.
-                </span>
+          {/* One-Click Cloud Sync bar when Cloud Firestore Admin isn't connected yet */}
+          {!isFirestoreAdmin && (
+            <div className="p-4 rounded-xl border border-amber-500/35 bg-[#14161D] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+              <div className="flex items-start gap-2.5 text-gray-300">
+                <Cloud className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-semibold text-white">
+                    One-Click Cloud User Sync
+                  </div>
+                  <p className="text-gray-400 mt-0.5">
+                    {adminToken
+                      ? 'Local server users synced. Pull all live & previous Cloud Firestore signups from officialdanamusic.online in one click — no verification emails needed.'
+                      : 'Pull all registered users and live signups from Cloud Firestore in one click — no password form or confirmation email required.'}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
-                onClick={() => setCloudFormOpen(true)}
-                className="px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-semibold shrink-0"
+                disabled={isSyncingMembers}
+                onClick={handleSingleButtonSync}
+                className="px-4 py-2 rounded-lg bg-amber-500 text-black font-bold hover:bg-amber-400 inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-50"
               >
-                Connect Cloud Sync
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingMembers ? 'animate-spin' : ''}`} />
+                <span>{isSyncingMembers ? 'Syncing Users...' : 'Sync All Registered Users'}</span>
               </button>
             </div>
           )}
 
-          {/* Full Cloud Firestore Admin Sync panel (shown automatically on Vercel/static hosting or when expanded) */}
-          {showExpandedCloudCard && (
-            <div className="p-5 rounded-xl border border-amber-500/40 bg-[#14161D] space-y-4 text-xs">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-start gap-2.5">
-                  <Cloud className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <h2 className="text-sm font-bold text-white">
-                      {isOwnerAwaitingVerify
-                        ? 'Complete One-Time Owner Email Verification for Cloud Sync'
-                        : 'Connect Live Cloud Firestore Sync (Admin Session)'}
-                    </h2>
-                    <p className="text-gray-400 leading-relaxed">
-                      {isOwnerAwaitingVerify
-                        ? `Signed in as ${currentUser?.email}. Cloud Firestore Rules require email verification once on the owner email before streaming live member signups and audit logs.`
-                        : currentUser?.email
-                        ? `Currently signed into Firebase as fan account "${currentUser.email}". Sign in with your Owner/Staff Admin email and password below to stream all live user signups and audit logs from officialdanamusic.online.`
-                        : 'Passcode lock only unlocks the browser UI. Sign in once with your Owner/Staff Admin Firebase email and password so Cloud Firestore streams every new user signup and audit log in real time.'}
-                    </p>
-                  </div>
-                </div>
-                {adminToken && (
-                  <button
-                    type="button"
-                    onClick={() => setCloudFormOpen(false)}
-                    className="text-gray-400 hover:text-white"
-                    aria-label="Collapse cloud sync panel"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-
-              {cloudError && (
-                <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300">
-                  {cloudError}
-                </div>
-              )}
-              {cloudSuccess && (
-                <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 flex items-center gap-2">
+          {syncNotice && (
+            <div
+              className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+                syncNotice.type === 'ok'
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                  : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                {syncNotice.type === 'ok' ? (
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>{cloudSuccess}</span>
-                </div>
-              )}
-
-              {isOwnerAwaitingVerify ? (
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    disabled={cloudLoading}
-                    onClick={handleSendVerifyEmail}
-                    className="px-4 py-2 rounded-lg bg-amber-500 text-black font-bold hover:bg-amber-400 inline-flex items-center gap-1.5 disabled:opacity-50"
-                  >
-                    <Mail className="w-3.5 h-3.5" />
-                    <span>{cloudLoading ? 'Sending...' : 'Send Verification Link'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={cloudLoading}
-                    onClick={handleRefreshVerify}
-                    className="px-4 py-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 font-semibold hover:bg-emerald-500/20 inline-flex items-center gap-1.5 disabled:opacity-50"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>I&apos;ve Verified — Refresh Sync</span>
-                  </button>
-                </div>
-              ) : (
-                <form onSubmit={handleConnectCloud} className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-                  <div className="sm:col-span-5 space-y-1">
-                    <label htmlFor="admin-cloud-email" className="text-[11px] text-gray-400 block">
-                      Owner / Staff Firebase Email
-                    </label>
-                    <input
-                      id="admin-cloud-email"
-                      type="email"
-                      required
-                      autoComplete="email"
-                      value={cloudEmail}
-                      onChange={(e) => setCloudEmail(e.target.value)}
-                      placeholder="adereraadenike@gmail.com"
-                      className="w-full px-3 py-2 rounded-lg bg-[#1F222E] border border-[#2A2E3D] text-white focus:outline-none focus:border-amber-500"
-                    />
-                  </div>
-                  <div className="sm:col-span-4 space-y-1">
-                    <label htmlFor="admin-cloud-password" className="text-[11px] text-gray-400 block">
-                      Firebase Password
-                    </label>
-                    <div className="relative">
-                      <input
-                        id="admin-cloud-password"
-                        type={showCloudPassword ? 'text' : 'password'}
-                        required
-                        autoComplete="current-password"
-                        value={cloudPassword}
-                        onChange={(e) => setCloudPassword(e.target.value)}
-                        placeholder="Enter Firebase password"
-                        className="w-full pl-3 pr-9 py-2 rounded-lg bg-[#1F222E] border border-[#2A2E3D] text-white focus:outline-none focus:border-amber-500"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowCloudPassword((p) => !p)}
-                        aria-label={showCloudPassword ? 'Hide password' : 'Show password'}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white"
-                      >
-                        {showCloudPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                      </button>
-                    </div>
-                  </div>
-                  <div className="sm:col-span-3 flex items-center gap-2">
-                    <button
-                      type="submit"
-                      disabled={cloudLoading}
-                      className="w-full px-3.5 py-2 rounded-lg bg-amber-500 text-black font-bold hover:bg-amber-400 inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
-                    >
-                      <KeyRound className="w-3.5 h-3.5" />
-                      <span>{cloudLoading ? 'Connecting...' : 'Connect Sync'}</span>
-                    </button>
-                  </div>
-                  <div className="sm:col-span-12 flex flex-wrap items-center justify-between gap-2 text-[11px] text-gray-500">
-                    <span>
-                      Note: Regular fan signups do not require verification; only the owner admin email requires one-time verification for Firestore Rules.
-                    </span>
-                    <button
-                      type="button"
-                      disabled={cloudLoading}
-                      onClick={handleResetCloudPwd}
-                      className="text-amber-400 hover:underline font-medium"
-                    >
-                      Send password reset email
-                    </button>
-                  </div>
-                </form>
-              )}
+                ) : (
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                )}
+                <span>{syncNotice.text}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSyncNotice(null)}
+                className="opacity-70 hover:opacity-100"
+                aria-label="Dismiss sync notice"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
 
