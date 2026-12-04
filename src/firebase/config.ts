@@ -37,12 +37,15 @@ export function isOwnerAdminEmail(email?: string | null): boolean {
   return (email || '').trim().toLowerCase() === 'adereraadenike@gmail.com';
 }
 
-export async function withSecondaryAuth<T>(fn: (secondaryAuth: Auth) => Promise<T>): Promise<T> {
+export async function withSecondaryAuth<T>(
+  fn: (secondaryAuth: Auth, secondaryDb: Firestore) => Promise<T>
+): Promise<T> {
   const appName = `dana-admin-helper-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const secondaryApp: FirebaseApp = initializeApp(firebaseConfig, appName);
   const secondaryAuth = getAuth(secondaryApp);
+  const secondaryDb = getFirestore(secondaryApp, firebaseConfig.firestoreDatabaseId);
   try {
-    return await fn(secondaryAuth);
+    return await fn(secondaryAuth, secondaryDb);
   } finally {
     await deleteApp(secondaryApp).catch(() => {});
   }

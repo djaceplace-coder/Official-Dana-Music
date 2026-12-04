@@ -1241,13 +1241,63 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     let uid = `member-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
+    let bootstrappedViaSecondary = false;
+
     // Create real Firebase Auth user via secondary app so admin stays signed in
     if (cleanPassword.length >= 6 && cleanEmail) {
       try {
-        const createdUid = await withSecondaryAuth(async (secAuth) => {
+        const createdUid = await withSecondaryAuth(async (secAuth, secDb) => {
           const cred = await createUserWithEmailAndPassword(secAuth, cleanEmail, cleanPassword);
           if (cleanName) {
             await fbUpdateProfile(cred.user, { displayName: cleanName }).catch(() => {});
+          }
+          // When admin is passcode-only (no active Firebase Admin session), self-bootstrap the new member
+          // profile and signup audit log as the newly signed-in user within Firestore rules.
+          if (!isFirestoreAdmin && (memberData.role || 'member') === 'member') {
+            const safeCity = memberData.cityId?.trim().slice(0, 100) || undefined;
+            const safeSegs =
+              Array.isArray(memberData.segments) && memberData.segments.length > 0
+                ? memberData.segments.map((s) => s.trim()).filter(Boolean).slice(0, 10)
+                : ['diary_club'];
+            const safeName = cleanName.slice(0, 100) || 'Diary Club Member';
+            const selfProfile: Record<string, unknown> = {
+              uid: cred.user.uid,
+              email: cleanEmail.slice(0, 150),
+              displayName: safeName,
+              role: 'member',
+              ...(safeCity ? { cityId: safeCity } : {}),
+              segments: safeSegs.length > 0 ? safeSegs : ['diary_club'],
+              confirmed18Plus: Boolean(memberData.confirmed18Plus),
+              ...(memberData.confirmed18Plus ? { confirmed18PlusAt: now } : {}),
+              language: (memberData.language || 'en').slice(0, 10),
+              notificationPrefs: memberData.notificationPrefs || {
+                shows: true,
+                presales: true,
+                music: true,
+                offers: false,
+                messages: true,
+              },
+              status: 'active',
+              lastLoginAt: now,
+              createdAt: now,
+            };
+            await setDoc(doc(secDb, 'members', cred.user.uid), selfProfile);
+            await setDoc(doc(secDb, 'audit_log', `signup_${cred.user.uid}`), {
+              actorUid: cred.user.uid,
+              actorEmail: cleanEmail.slice(0, 150),
+              actorRole: 'member',
+              action: 'MEMBER_SIGNUP',
+              targetCollection: 'members',
+              targetId: cred.user.uid,
+              details: {
+                email: cleanEmail.slice(0, 150),
+                displayName: safeName,
+                ...(safeCity ? { cityId: safeCity } : {}),
+                source: 'admin_created',
+              },
+              timestamp: now,
+            }).catch(() => {});
+            bootstrappedViaSecondary = true;
           }
           return cred.user.uid;
         });
@@ -1299,23 +1349,25 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     setMembers((prev) => [newMember, ...prev.filter((m) => m.uid !== uid)]);
 
-    try {
-      await setDoc(doc(db, 'members', uid), newMember);
-      if (isAdminRole(newMember.role)) {
-        await setDoc(
-          doc(db, 'admins', uid),
-          {
-            email: cleanEmail,
-            role: newMember.role,
-            grantedAt: now,
-          },
-          { merge: true }
-        );
-      }
-    } catch (fsErr) {
-      reportNonFatalFirestoreError(fsErr, OperationType.CREATE, `members/${uid}`);
-      if (!adminToken) {
-        throw new Error(formatFirebaseErrorMessage(fsErr));
+    if (isFirestoreAdmin || !bootstrappedViaSecondary) {
+      try {
+        await setDoc(doc(db, 'members', uid), newMember, { merge: true });
+        if (isAdminRole(newMember.role)) {
+          await setDoc(
+            doc(db, 'admins', uid),
+            {
+              email: cleanEmail,
+              role: newMember.role,
+              grantedAt: now,
+            },
+            { merge: true }
+          );
+        }
+      } catch (fsErr) {
+        reportNonFatalFirestoreError(fsErr, OperationType.CREATE, `members/${uid}`);
+        if (!adminToken && !bootstrappedViaSecondary) {
+          throw new Error(formatFirebaseErrorMessage(fsErr));
+        }
       }
     }
 

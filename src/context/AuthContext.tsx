@@ -5,6 +5,8 @@ import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
   reauthenticateWithCredential,
+  reload,
+  sendEmailVerification,
   sendPasswordResetEmail,
   setPersistence,
   signInWithEmailAndPassword,
@@ -97,6 +99,9 @@ interface AuthContextType {
   sendPasswordReset: (email: string) => Promise<void>;
   changeUserPassword: (newPassword: string, currentPassword?: string) => Promise<void>;
   signOut: () => Promise<void>;
+  connectFirestoreAdmin: (email: string, password: string) => Promise<void>;
+  sendOwnerVerificationEmail: () => Promise<void>;
+  refreshFirebaseUserStatus: () => Promise<boolean>;
   openAdminIfUnlocked: () => Promise<boolean>;
   unlockAdminWithPassword: (password: string) => Promise<void>;
   recoverAdminWithWord: (
@@ -263,21 +268,32 @@ function loadStoredFanToken(): string | null {
   );
 }
 
-function syncMemberToServerBestEffort(member: {
+async function syncMemberToServerBestEffort(member: {
   uid: string;
   email: string;
   displayName?: string;
   cityId?: string;
   segments?: string[];
   confirmed18Plus?: boolean;
-}) {
-  if (!member.uid || !member.email) return;
-  fetch('/api/auth/sync-member', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(member),
-    keepalive: true,
-  }).catch(() => {});
+  event?: 'signup' | 'signin' | 'update';
+}): Promise<boolean> {
+  if (!member.uid || !member.email) return false;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2500);
+  try {
+    const res = await fetch('/api/auth/sync-member', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(member),
+      keepalive: true,
+      signal: controller.signal,
+    });
+    return res.ok && isJsonResponse(res);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -310,8 +326,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [adminLockLoaded, setAdminLockLoaded] = useState(false);
   const [adminPasscodeUpdatedAt, setAdminPasscodeUpdatedAt] = useState<string | null>(null);
 
+  const [authRefreshTick, setAuthRefreshTick] = useState(0);
   const signingUpRef = useRef(false);
   const serverAdminApiAvailableRef = useRef<boolean | null>(null);
+  const profileEnsureInFlightRef = useRef<Map<string, Promise<Member | null>>>(new Map());
 
   useEffect(() => {
     return subscribeFirebaseDiagnostics((evt) => {
@@ -513,131 +531,187 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       displayName?: string;
       cityId?: string;
       segments?: string[];
+      event?: 'signup' | 'signin';
+      throwOnError?: boolean;
     }
   ): Promise<Member | null> => {
-    const cleanEmail = (user.email || '').trim().toLowerCase();
-    const isVerifiedOwner = isOwnerAdminEmail(cleanEmail) && Boolean(user.emailVerified);
-    const docRef = doc(db, 'members', user.uid);
-    const now = new Date().toISOString();
+    const existingInFlight = profileEnsureInFlightRef.current.get(user.uid);
+    if (existingInFlight && !overrides?.throwOnError) {
+      return existingInFlight;
+    }
 
-    try {
-      const snap = await getDoc(docRef);
-      if (!snap.exists()) {
-        const confirmed = localStorage.getItem('dana_confirmed_18_plus') === 'true';
-        const chosenCity =
-          overrides?.cityId || localStorage.getItem('dana_selected_city') || undefined;
-        const newProfile: Member = {
-          uid: user.uid,
-          email: cleanEmail,
-          displayName:
+    const run = async (): Promise<Member | null> => {
+      const cleanEmail = (user.email || '').trim().toLowerCase().slice(0, 150);
+      const safeAuditEmail = (
+        cleanEmail.length >= 3 ? cleanEmail : `${user.uid.slice(0, 12)}@member.local`
+      ).slice(0, 150);
+      const isVerifiedOwner = isOwnerAdminEmail(cleanEmail) && Boolean(user.emailVerified);
+      const docRef = doc(db, 'members', user.uid);
+      const now = new Date().toISOString();
+
+      try {
+        const snap = await getDoc(docRef);
+        if (!snap.exists()) {
+          const confirmed = localStorage.getItem('dana_confirmed_18_plus') === 'true';
+          const rawCity = overrides?.cityId || localStorage.getItem('dana_selected_city') || '';
+          const chosenCity = rawCity.trim().slice(0, 100) || undefined;
+          const rawDisplayName = (
             overrides?.displayName ||
             user.displayName ||
             cleanEmail.split('@')[0] ||
-            'Diary Club Member',
-          role: isVerifiedOwner ? 'super_admin' : 'member',
-          ...(chosenCity ? { cityId: chosenCity } : {}),
-          segments:
+            'Diary Club Member'
+          ).trim();
+          const safeDisplayName = rawDisplayName.slice(0, 100) || 'Diary Club Member';
+          const safeSegments =
             overrides?.segments && overrides.segments.length > 0
-              ? overrides.segments.slice(0, 10)
-              : ['diary_club'],
-          confirmed18Plus: confirmed,
-          ...(confirmed ? { confirmed18PlusAt: now } : {}),
-          language: 'en',
-          notificationPrefs: {
-            shows: true,
-            presales: true,
-            music: true,
-            offers: false,
-            messages: true,
-          },
-          status: 'active',
-          lastLoginAt: now,
-          createdAt: now,
-        };
-        await setDoc(docRef, newProfile);
-        setDoc(doc(db, 'audit_log', `signup_${user.uid}`), {
-          actorUid: user.uid,
-          actorEmail: cleanEmail,
-          actorRole: 'member',
-          action: 'MEMBER_SIGNUP',
-          targetCollection: 'members',
-          targetId: user.uid,
-          details: {
+              ? overrides.segments
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+                  .slice(0, 10)
+              : ['diary_club'];
+          const finalSegments = safeSegments.length > 0 ? safeSegments : ['diary_club'];
+
+          const newProfile: Member = {
+            uid: user.uid,
             email: cleanEmail,
-            displayName: newProfile.displayName,
-            ...(newProfile.cityId ? { cityId: newProfile.cityId } : {}),
-            source: 'firebase_signup',
-          },
-          timestamp: now,
-        }).catch(() => {});
-        if (isVerifiedOwner) {
+            displayName: safeDisplayName,
+            role: isVerifiedOwner ? 'super_admin' : 'member',
+            ...(chosenCity ? { cityId: chosenCity } : {}),
+            segments: finalSegments,
+            confirmed18Plus: confirmed,
+            ...(confirmed ? { confirmed18PlusAt: now } : {}),
+            language: 'en',
+            notificationPrefs: {
+              shows: true,
+              presales: true,
+              music: true,
+              offers: false,
+              messages: true,
+            },
+            status: 'active',
+            lastLoginAt: now,
+            createdAt: now,
+          };
+
+          try {
+            await setDoc(docRef, newProfile);
+          } catch (writeErr) {
+            const msg = writeErr instanceof Error ? writeErr.message.toLowerCase() : '';
+            if (msg.includes('offline') || msg.includes('unavailable')) {
+              await new Promise((r) => setTimeout(r, 350));
+              await setDoc(docRef, newProfile);
+            } else {
+              throw writeErr;
+            }
+          }
+
+          try {
+            await setDoc(doc(db, 'audit_log', `signup_${user.uid}`), {
+              actorUid: user.uid,
+              actorEmail: safeAuditEmail,
+              actorRole: 'member',
+              action: 'MEMBER_SIGNUP',
+              targetCollection: 'members',
+              targetId: user.uid,
+              details: {
+                email: safeAuditEmail,
+                displayName: safeDisplayName,
+                ...(chosenCity ? { cityId: chosenCity } : {}),
+                source: 'firebase_signup',
+              },
+              timestamp: now,
+            });
+          } catch (auditErr) {
+            reportNonFatalFirestoreError(
+              auditErr,
+              OperationType.CREATE,
+              `audit_log/signup_${user.uid}`
+            );
+          }
+
+          if (isVerifiedOwner) {
+            await setDoc(
+              doc(db, 'admins', user.uid),
+              {
+                email: cleanEmail,
+                role: 'super_admin',
+                grantedAt: now,
+              },
+              { merge: true }
+            ).catch(() => {});
+          }
+
+          await syncMemberToServerBestEffort({
+            uid: user.uid,
+            email: safeAuditEmail,
+            displayName: safeDisplayName,
+            cityId: chosenCity,
+            segments: finalSegments,
+            confirmed18Plus: confirmed,
+            event: 'signup',
+          });
+
+          setMemberProfile(newProfile);
+          setRole(newProfile.role || 'member');
+          return newProfile;
+        }
+
+        const existingData = snap.data() as Member;
+        if (existingData.status && existingData.status !== 'active') {
+          throw new Error('This Diary Club account has been suspended.');
+        }
+
+        if (isVerifiedOwner && existingData.role !== 'super_admin') {
+          await updateDoc(docRef, { role: 'super_admin', lastLoginAt: now }).catch(() => {});
           await setDoc(
             doc(db, 'admins', user.uid),
-            {
-              email: cleanEmail,
-              role: 'super_admin',
-              grantedAt: now,
-            },
+            { email: cleanEmail, role: 'super_admin', grantedAt: now },
             { merge: true }
           ).catch(() => {});
+        } else {
+          await updateDoc(docRef, { lastLoginAt: now }).catch((e) => {
+            reportNonFatalFirestoreError(e, OperationType.UPDATE, `members/${user.uid}`);
+          });
         }
-        syncMemberToServerBestEffort({
+
+        const mergedMember: Member = {
+          ...existingData,
+          role: isVerifiedOwner ? 'super_admin' : existingData.role || 'member',
+          lastLoginAt: now,
+        };
+        setMemberProfile(mergedMember);
+        setRole(mergedMember.role || 'member');
+
+        await syncMemberToServerBestEffort({
           uid: user.uid,
-          email: cleanEmail,
-          displayName: newProfile.displayName,
-          cityId: newProfile.cityId,
-          segments: newProfile.segments,
-          confirmed18Plus: confirmed,
+          email: cleanEmail || existingData.email || '',
+          displayName: existingData.displayName || user.displayName || undefined,
+          cityId: existingData.cityId,
+          segments: existingData.segments,
+          confirmed18Plus: existingData.confirmed18Plus,
+          event: overrides?.event,
         });
-        setMemberProfile(newProfile);
-        setRole(newProfile.role || 'member');
-        return newProfile;
+
+        return mergedMember;
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('suspended')) {
+          throw err;
+        }
+        reportNonFatalFirestoreError(err, OperationType.WRITE, `members/${user.uid}`);
+        if (overrides?.throwOnError) {
+          throw new Error(formatFirebaseErrorMessage(err));
+        }
+        return null;
       }
+    };
 
-      const existingData = snap.data() as Member;
-      if (existingData.status && existingData.status !== 'active') {
-        throw new Error('This Diary Club account has been suspended.');
+    const promise = run().finally(() => {
+      if (profileEnsureInFlightRef.current.get(user.uid) === promise) {
+        profileEnsureInFlightRef.current.delete(user.uid);
       }
-
-      // If owner verified via Google/Email, upgrade member doc role & /admins record if needed
-      if (isVerifiedOwner && existingData.role !== 'super_admin') {
-        await updateDoc(docRef, { role: 'super_admin', lastLoginAt: now }).catch(() => {});
-        await setDoc(
-          doc(db, 'admins', user.uid),
-          { email: cleanEmail, role: 'super_admin', grantedAt: now },
-          { merge: true }
-        ).catch(() => {});
-      } else {
-        await updateDoc(docRef, { lastLoginAt: now }).catch((e) => {
-          reportNonFatalFirestoreError(e, OperationType.UPDATE, `members/${user.uid}`);
-        });
-      }
-
-      const mergedMember: Member = {
-        ...existingData,
-        role: isVerifiedOwner ? 'super_admin' : existingData.role || 'member',
-        lastLoginAt: now,
-      };
-      setMemberProfile(mergedMember);
-      setRole(mergedMember.role || 'member');
-
-      syncMemberToServerBestEffort({
-        uid: user.uid,
-        email: cleanEmail || existingData.email || '',
-        displayName: existingData.displayName || user.displayName || undefined,
-        cityId: existingData.cityId,
-        segments: existingData.segments,
-        confirmed18Plus: existingData.confirmed18Plus,
-      });
-
-      return mergedMember;
-    } catch (err) {
-      if (err instanceof Error && err.message.includes('suspended')) {
-        throw err;
-      }
-      reportNonFatalFirestoreError(err, OperationType.WRITE, `members/${user.uid}`);
-      return null;
-    }
+    });
+    profileEnsureInFlightRef.current.set(user.uid, promise);
+    return promise;
   };
 
   // Listen to Firebase Auth state
@@ -823,19 +897,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signIn = async (email: string, pass: string, rememberMe = true) => {
     clearLastFirebaseError();
     const cleanEmail = email.trim().toLowerCase();
+    // Standard member sign-in must not carry over any prior admin unlock state
+    setAdminToken(null);
+    setLocalAdminUnlocked(false);
     try {
       await setPersistence(
         auth,
         rememberMe ? browserLocalPersistence : browserSessionPersistence
       );
       const cred = await signInWithEmailAndPassword(auth, cleanEmail, pass);
-      await ensureFirestoreMemberProfile(cred.user);
+      await ensureFirestoreMemberProfile(cred.user, { event: 'signin' });
       saveRememberedEmail(cleanEmail, rememberMe);
       return;
     } catch (fbErr) {
       const code = (fbErr as { code?: string })?.code || '';
-      // If Firebase Email/Password isn't enabled yet or account lives in local Express store,
-      // try Express backend ONLY if an Express JSON endpoint actually exists (not 404 HTML on Vercel).
       if (
         code === 'auth/operation-not-allowed' ||
         code === 'auth/user-not-found' ||
@@ -849,7 +924,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             return;
           }
         } catch {
-          // Not running on Express (e.g. Vercel/GitHub static SPA) — surface Firebase error cleanly
+          // Not running on Express (e.g. Vercel/GitHub static SPA)
         }
       }
 
@@ -874,6 +949,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     clearLastFirebaseError();
     const cleanEmail = email.trim().toLowerCase();
     const cleanName = name.trim();
+    // Standard member signup must not carry over any prior admin unlock state
+    setAdminToken(null);
+    setLocalAdminUnlocked(false);
     signingUpRef.current = true;
     try {
       await setPersistence(
@@ -888,6 +966,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         displayName: cleanName || cleanEmail.split('@')[0] || 'Diary Club Member',
         cityId,
         segments,
+        event: 'signup',
+        throwOnError: true,
       });
       if (cityId) {
         setSelectedCityId(cityId);
@@ -905,7 +985,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             return;
           }
         } catch {
-          // Static Vercel host — surface exact Firebase Console instruction below
+          // Static Vercel host
         }
       }
 
@@ -918,6 +998,68 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       throw new Error(message);
     } finally {
       signingUpRef.current = false;
+    }
+  };
+
+  const connectFirestoreAdmin = async (email: string, password: string) => {
+    clearLastFirebaseError();
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !password) {
+      throw new Error('Please enter your admin email and password.');
+    }
+    try {
+      await setPersistence(auth, browserLocalPersistence);
+      const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+      await ensureFirestoreMemberProfile(cred.user, { event: 'signin' });
+      setAuthRefreshTick((t) => t + 1);
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      const message = formatFirebaseErrorMessage(err);
+      emitFirebaseDiagnostic({
+        source: 'auth',
+        code,
+        message,
+      });
+      throw new Error(message);
+    }
+  };
+
+  const sendOwnerVerificationEmail = async () => {
+    clearLastFirebaseError();
+    if (!auth.currentUser) {
+      throw new Error('Sign in with your owner email first to send the verification link.');
+    }
+    try {
+      await sendEmailVerification(auth.currentUser);
+    } catch (err) {
+      const message = formatFirebaseErrorMessage(err);
+      emitFirebaseDiagnostic({
+        source: 'auth',
+        code: (err as { code?: string })?.code,
+        message,
+      });
+      throw new Error(message);
+    }
+  };
+
+  const refreshFirebaseUserStatus = async (): Promise<boolean> => {
+    clearLastFirebaseError();
+    if (!auth.currentUser) return false;
+    try {
+      await reload(auth.currentUser);
+      await auth.currentUser.getIdToken(true);
+      setFirebaseUser(auth.currentUser);
+      setAuthRefreshTick((t) => t + 1);
+      await ensureFirestoreMemberProfile(auth.currentUser, { event: 'signin' });
+      return Boolean(auth.currentUser.emailVerified);
+    } catch (err) {
+      const message = formatFirebaseErrorMessage(err);
+      emitFirebaseDiagnostic({
+        source: 'auth',
+        code: (err as { code?: string })?.code,
+        message,
+      });
+      throw new Error(message);
     }
   };
 
@@ -994,8 +1136,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // True when Firestore rules consider the signed-in user an Admin
+  const activeEmailVerified = Boolean(auth.currentUser?.emailVerified ?? firebaseUser?.emailVerified);
   const isOwnerVerified = Boolean(
-    firebaseUser?.email && isOwnerAdminEmail(firebaseUser.email) && firebaseUser.emailVerified
+    firebaseUser?.email && isOwnerAdminEmail(firebaseUser.email) && activeEmailVerified
   );
   const isFirestoreAdmin = Boolean(firebaseUser && (isOwnerVerified || hasAdminDoc));
   const hasFirebaseAdminRole = Boolean(
@@ -1023,11 +1166,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return false;
     }
 
-    if (hasFirebaseAdminRole) {
-      setLocalAdminUnlocked(true);
-      return true;
-    }
-
     if (status.serverAvailable) {
       try {
         const res = await apiFetchWithRetry('/api/admin/open-session', { method: 'POST' }, 0);
@@ -1052,6 +1190,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } catch {
         // Fall through
       }
+    }
+
+    if (hasFirebaseAdminRole) {
+      setLocalAdminUnlocked(true);
+      return true;
     }
 
     // On static hosting when passcode lock is OFF, enter admin directly so passcode & recovery can be configured
@@ -1614,7 +1757,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         uid: firebaseUser.uid,
         email: firebaseUser.email,
         displayName: memberProfile?.displayName || firebaseUser.displayName,
-        emailVerified: firebaseUser.emailVerified,
+        emailVerified: Boolean(
+          authRefreshTick >= 0 && (auth.currentUser?.emailVerified ?? firebaseUser.emailVerified)
+        ),
         providerIds: firebaseUser.providerData.map((p) => p.providerId),
       }
     : serverUser
@@ -1666,6 +1811,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         sendPasswordReset,
         changeUserPassword,
         signOut,
+        connectFirestoreAdmin,
+        sendOwnerVerificationEmail,
+        refreshFirebaseUserStatus,
         openAdminIfUnlocked,
         unlockAdminWithPassword,
         recoverAdminWithWord,

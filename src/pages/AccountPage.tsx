@@ -14,7 +14,6 @@ import {
   MessageSquare,
   Package,
   Settings,
-  Shield,
   Ticket,
   User as UserIcon,
   X,
@@ -34,7 +33,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({ navigate }) => {
     currentUser,
     memberProfile,
     role,
-    isAdmin,
     lastFirebaseError,
     clearLastFirebaseError,
     signOut,
@@ -216,15 +214,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({ navigate }) => {
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
-          {isAdmin && (
-            <button
-              onClick={() => navigate('/admin')}
-              className="px-4 py-2 rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)] text-xs font-semibold inline-flex items-center gap-1.5"
-            >
-              <Shield className="w-3.5 h-3.5" />
-              <span>Open Management Console</span>
-            </button>
-          )}
           <button
             onClick={async () => {
               await signOut();
@@ -308,7 +297,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({ navigate }) => {
                   : 'Biel/Bienne, Switzerland'
               }
               memberId={`DC-${currentUser.uid.slice(-6).toUpperCase()}`}
-              tierLabel={isAdmin ? 'Official Management' : 'Verified Diary Club'}
+              tierLabel="Verified Diary Club"
             />
           </div>
 

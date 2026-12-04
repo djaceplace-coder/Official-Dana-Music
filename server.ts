@@ -821,6 +821,15 @@ async function startServer() {
     clearFailedAttempts(ipKey);
     record.member.lastLoginAt = new Date().toISOString();
     saveMembersStore(memberRecords);
+    appendAudit({
+      actorUid: record.uid,
+      actorEmail: record.email,
+      actorRole: record.member.role || 'member',
+      action: 'MEMBER_LOGIN',
+      targetCollection: 'members',
+      targetId: record.uid,
+      details: { email: record.email, source: 'direct_signin' },
+    });
 
     const { token, expiresAt } = signFanToken(record.uid, record.email, rememberMe);
     res.json({
@@ -836,6 +845,7 @@ async function startServer() {
     const body = (req.body || {}) as Record<string, unknown>;
     const uid = typeof body.uid === 'string' ? body.uid.trim().slice(0, 128) : '';
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const event = typeof body.event === 'string' ? body.event : '';
     const displayName =
       typeof body.displayName === 'string' && body.displayName.trim()
         ? body.displayName.trim().slice(0, 100)
@@ -849,6 +859,10 @@ async function startServer() {
     const now = new Date().toISOString();
     const existing = memberRecords.find((r) => r.uid === uid || r.email === email);
     if (existing) {
+      if (/^[a-zA-Z0-9_-]{4,128}$/.test(uid) && existing.uid !== uid) {
+        existing.uid = uid;
+        existing.member.uid = uid;
+      }
       existing.member.displayName = displayName || existing.member.displayName;
       if (typeof body.cityId === 'string' && body.cityId.trim()) {
         existing.member.cityId = body.cityId.trim().slice(0, 100);
@@ -860,6 +874,35 @@ async function startServer() {
       }
       existing.member.lastLoginAt = now;
       saveMembersStore(memberRecords);
+      if (
+        event === 'signup' &&
+        !auditStore.some((l) => l.targetId === existing.uid && l.action === 'MEMBER_SIGNUP')
+      ) {
+        appendAudit({
+          actorUid: existing.uid,
+          actorEmail: existing.email,
+          actorRole: existing.member.role || 'member',
+          action: 'MEMBER_SIGNUP',
+          targetCollection: 'members',
+          targetId: existing.uid,
+          details: {
+            email: existing.email,
+            displayName: existing.member.displayName,
+            ...(existing.member.cityId ? { cityId: existing.member.cityId } : {}),
+            source: 'firebase_signup',
+          },
+        });
+      } else if (event === 'signin') {
+        appendAudit({
+          actorUid: existing.uid,
+          actorEmail: existing.email,
+          actorRole: existing.member.role || 'member',
+          action: 'MEMBER_LOGIN',
+          targetCollection: 'members',
+          targetId: existing.uid,
+          details: { email: existing.email, source: 'firebase_signin' },
+        });
+      }
       res.json({ synced: true, member: existing.member });
       return;
     }
@@ -1070,7 +1113,10 @@ async function startServer() {
     }
 
     const now = new Date().toISOString();
-    const uid = `dc-adm-${crypto.randomBytes(8).toString('hex')}`;
+    const requestedUid = typeof body.uid === 'string' ? body.uid.trim() : '';
+    const uid = /^[a-zA-Z0-9_-]{4,128}$/.test(requestedUid)
+      ? requestedUid
+      : `dc-adm-${crypto.randomBytes(8).toString('hex')}`;
     const salt = password.length >= 6 ? crypto.randomBytes(16).toString('hex') : '';
     const hash = password.length >= 6 ? hashSecret(password, salt) : '';
 
