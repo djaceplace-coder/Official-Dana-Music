@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   Bell,
   CheckCircle2,
   Download,
   Edit,
-  FileCheck,
+  KeyRound,
   Megaphone,
   MessageSquare,
   Radio,
@@ -17,6 +18,7 @@ import {
   UserX,
   X,
 } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import { useDatabase } from '../../context/DatabaseContext';
 import { DocumentTemplateType, Member, UserRole } from '../../types/database';
 import { buildTemplateDocument } from './AdminInboxPage';
@@ -34,6 +36,7 @@ export const AdminMembersPage: React.FC = () => {
     promptMemberChatFromAdmin,
   } = useDatabase();
 
+  const { lastFirebaseError } = useAuth();
   const [searchQuery, setSearchQuery] = useState('');
   const [filterRole, setFilterRole] = useState<string>('all');
   const [filterStatus, setFilterStatus] = useState<string>('all');
@@ -41,6 +44,7 @@ export const AdminMembersPage: React.FC = () => {
 
   // Create / Edit modal state
   const [editingMember, setEditingMember] = useState<Partial<Member> | null>(null);
+  const [newAccountPassword, setNewAccountPassword] = useState('');
   const [isCreating, setIsCreating] = useState(false);
   const [formError, setFormError] = useState('');
   const [actionBanner, setActionBanner] = useState('');
@@ -114,12 +118,14 @@ export const AdminMembersPage: React.FC = () => {
       status: 'active',
       adminNotes: '',
     });
+    setNewAccountPassword('');
     setIsCreating(true);
     setFormError('');
   };
 
   const handleOpenEdit = (member: Member) => {
     setEditingMember({ ...member });
+    setNewAccountPassword('');
     setIsCreating(false);
     setFormError('');
   };
@@ -140,34 +146,47 @@ export const AdminMembersPage: React.FC = () => {
       return;
     }
 
+    if (isCreating && newAccountPassword.trim().length > 0 && newAccountPassword.trim().length < 6) {
+      setFormError('Login password must be at least 6 characters (or leave blank for directory-only).');
+      return;
+    }
+
     try {
       if (isCreating) {
-        await createMemberFromAdmin({
-          displayName: editingMember.displayName,
-          email: editingMember.email,
-          role: editingMember.role || 'member',
-          cityId: editingMember.cityId || undefined,
-          segments: editingMember.segments || ['diary_club'],
-          confirmed18Plus: editingMember.confirmed18Plus ?? true,
-          confirmed18PlusAt: new Date().toISOString(),
-          language: editingMember.language || 'en',
-          notificationPrefs: editingMember.notificationPrefs || {
-            shows: true,
-            presales: true,
-            music: true,
-            offers: false,
-            messages: true,
+        await createMemberFromAdmin(
+          {
+            displayName: editingMember.displayName,
+            email: editingMember.email,
+            role: editingMember.role || 'member',
+            cityId: editingMember.cityId || undefined,
+            segments: editingMember.segments || ['diary_club'],
+            confirmed18Plus: editingMember.confirmed18Plus ?? true,
+            confirmed18PlusAt: new Date().toISOString(),
+            language: editingMember.language || 'en',
+            notificationPrefs: editingMember.notificationPrefs || {
+              shows: true,
+              presales: true,
+              music: true,
+              offers: false,
+              messages: true,
+            },
+            status: editingMember.status || 'active',
+            adminNotes: editingMember.adminNotes || '',
           },
-          status: editingMember.status || 'active',
-          adminNotes: editingMember.adminNotes || '',
-        });
-        setActionBanner(`Created new account for ${editingMember.displayName} (${editingMember.email}).`);
+          newAccountPassword.trim() || undefined
+        );
+        setActionBanner(
+          `Created new account for ${editingMember.displayName} (${editingMember.email})${
+            newAccountPassword.trim() ? ' with direct login password enabled.' : '.'
+          }`
+        );
       } else if (editingMember.uid) {
         const { uid, ...updates } = editingMember;
         await updateMemberFromAdmin(uid, updates);
         setActionBanner(`Updated account ${editingMember.displayName}.`);
       }
       setEditingMember(null);
+      setNewAccountPassword('');
       setIsCreating(false);
       setTimeout(() => setActionBanner(''), 4000);
     } catch (err: any) {
@@ -314,6 +333,15 @@ export const AdminMembersPage: React.FC = () => {
         <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-400 flex items-center space-x-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{actionBanner}</span>
+        </div>
+      )}
+
+      {lastFirebaseError && (
+        <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-300 flex items-start space-x-2">
+          <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+          <span>
+            <strong>Firebase Diagnostic:</strong> {lastFirebaseError.message}
+          </span>
         </div>
       )}
 
@@ -636,6 +664,26 @@ export const AdminMembersPage: React.FC = () => {
                   ))}
                 </select>
               </div>
+
+              {isCreating && (
+                <div className="space-y-1">
+                  <label className="text-gray-400 flex items-center gap-1">
+                    <KeyRound className="w-3 h-3 text-amber-400" />
+                    <span>Login Password (6+ chars)</span>
+                  </label>
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    value={newAccountPassword}
+                    onChange={(e) => setNewAccountPassword(e.target.value)}
+                    placeholder="Set login password for immediate sign-in"
+                    className="w-full px-3 py-2 rounded bg-[#1F222E] border border-[#2A2E3D] text-white font-mono focus:outline-none focus:border-amber-500"
+                  />
+                  <p className="text-[10px] text-gray-500">
+                    Registers this email + password in Firebase Auth so the user can sign in immediately.
+                  </p>
+                </div>
+              )}
             </div>
 
             {/* Segments */}

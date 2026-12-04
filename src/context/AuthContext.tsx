@@ -1,17 +1,34 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import {
+  EmailAuthProvider,
   User,
-  onAuthStateChanged,
-  signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
-  updateProfile,
+  onAuthStateChanged,
+  reauthenticateWithCredential,
+  sendPasswordResetEmail,
   setPersistence,
+  signInWithEmailAndPassword,
+  signOut as fbSignOut,
+  updatePassword,
+  updateProfile,
   browserLocalPersistence,
   browserSessionPersistence,
-  signOut as fbSignOut,
 } from 'firebase/auth';
 import { doc, getDoc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
-import { auth, checkFirestoreConnection, db } from '../firebase/config';
+import {
+  auth,
+  checkFirestoreConnection,
+  db,
+  isOwnerAdminEmail,
+} from '../firebase/config';
+import {
+  FirebaseDiagnosticEvent,
+  OperationType,
+  emitFirebaseDiagnostic,
+  formatFirebaseErrorMessage,
+  reportNonFatalFirestoreError,
+  subscribeFirebaseDiagnostics,
+} from '../firebase/errors';
 import { Member, UserRole } from '../types/database';
 
 export type ThemeAtmosphere = 'adaptive' | 'vinyl' | 'biel' | 'montreux';
@@ -20,11 +37,31 @@ const FAN_LOCAL_TOKEN_KEY = 'dana_member_token';
 const FAN_SESSION_TOKEN_KEY = 'dana_member_session_token';
 const LOCAL_ADMIN_VAULT_KEY = 'dana_admin_vault_v2';
 
+const ADMIN_ROLE_SET = new Set<UserRole>([
+  'super_admin',
+  'content_admin',
+  'tour_admin',
+  'fan_support',
+  'partnerships',
+]);
+
+export function isAdminRoleValue(role?: string | null): boolean {
+  return Boolean(role && ADMIN_ROLE_SET.has(role as UserRole));
+}
+
 interface AuthContextType {
-  currentUser: { uid: string; email: string | null; displayName?: string | null } | null;
+  currentUser: {
+    uid: string;
+    email: string | null;
+    displayName?: string | null;
+    emailVerified?: boolean;
+    providerIds?: string[];
+  } | null;
   memberProfile: Member | null;
   role: UserRole;
   isAdmin: boolean;
+  isFirestoreAdmin: boolean;
+  adminAccessDenied: boolean;
   adminToken: string | null;
   fanToken: string | null;
   adminLockEnabled: boolean;
@@ -35,6 +72,8 @@ interface AuthContextType {
   isLoading: boolean;
   is18PlusConfirmed: boolean;
   rememberedEmail: string;
+  lastFirebaseError: FirebaseDiagnosticEvent | null;
+  clearLastFirebaseError: () => void;
   theme: 'dark' | 'light';
   toggleTheme: () => void;
   atmosphere: ThemeAtmosphere;
@@ -55,6 +94,8 @@ interface AuthContextType {
     segments?: string[],
     rememberMe?: boolean
   ) => Promise<void>;
+  sendPasswordReset: (email: string) => Promise<void>;
+  changeUserPassword: (newPassword: string, currentPassword?: string) => Promise<void>;
   signOut: () => Promise<void>;
   openAdminIfUnlocked: () => Promise<boolean>;
   unlockAdminWithPassword: (password: string) => Promise<void>;
@@ -70,6 +111,7 @@ interface AuthContextType {
     confirmPassword: string,
     recoveryWord: string
   ) => Promise<void>;
+  updateAdminRecoveryPhrase: (recoveryWord: string) => Promise<void>;
   toggleAdminLock: (enable: boolean) => Promise<void>;
   clearAdminPasswordLock: () => Promise<void>;
   lockAdminConsole: () => Promise<void>;
@@ -83,7 +125,7 @@ const VALID_ATMOSPHERES = new Set<ThemeAtmosphere>(['adaptive', 'vinyl', 'biel',
 async function apiFetchWithRetry(
   url: string,
   init: RequestInit = {},
-  retries = 2
+  retries = 1
 ): Promise<Response> {
   let lastErr: unknown;
   for (let attempt = 0; attempt <= retries; attempt += 1) {
@@ -93,23 +135,17 @@ async function apiFetchWithRetry(
         ...init,
       });
       if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < retries) {
-        await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+        await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
         continue;
       }
       return res;
     } catch (err) {
       lastErr = err;
       if (attempt < retries) {
-        await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+        await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
         continue;
       }
     }
-  }
-  const errMsg = lastErr instanceof Error ? lastErr.message : '';
-  if (errMsg.toLowerCase().includes('fetch') || errMsg.toLowerCase().includes('network')) {
-    throw new Error(
-      'Unable to reach the DANA Management server right now. Please wait a second and try again.'
-    );
   }
   throw lastErr instanceof Error ? lastErr : new Error('Connection to server failed.');
 }
@@ -121,12 +157,16 @@ export class PreviewCookieBlockedError extends Error {
   }
 }
 
+function isJsonResponse(res: Response): boolean {
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  return ct.includes('application/json');
+}
+
 async function parseApiJson<T>(res: Response): Promise<T> {
-  const contentType = (res.headers.get('content-type') || '').toLowerCase();
   if (
     res.type === 'opaqueredirect' ||
     res.url.includes('__cookie_check') ||
-    !contentType.includes('application/json')
+    !isJsonResponse(res)
   ) {
     const bodyText = await res.text().catch(() => '');
     if (
@@ -140,7 +180,7 @@ async function parseApiJson<T>(res: Response): Promise<T> {
       );
     }
     throw new Error(
-      `Server returned an unexpected response (${res.status || 'network'}). Please refresh the page and try again.`
+      `Server returned an unexpected response (${res.status || 'network'}).`
     );
   }
 
@@ -204,26 +244,6 @@ function safeEqualHex(a: string, b: string): boolean {
   return diff === 0;
 }
 
-function formatFirebaseAuthError(err: unknown): string {
-  const code = (err as { code?: string })?.code || '';
-  switch (code) {
-    case 'auth/invalid-credential':
-    case 'auth/wrong-password':
-    case 'auth/user-not-found':
-      return 'Incorrect email address or password. Please check your credentials and try again.';
-    case 'auth/email-already-in-use':
-      return 'An account with this email already exists. Please sign in instead.';
-    case 'auth/weak-password':
-      return 'Password must be at least 6 characters long.';
-    case 'auth/invalid-email':
-      return 'Please enter a valid email address.';
-    case 'auth/too-many-requests':
-      return 'Too many login attempts. Please wait a few minutes and try again.';
-    default:
-      return err instanceof Error ? err.message : 'Authentication failed. Please try again.';
-  }
-}
-
 function storeFanToken(token: string | null, rememberMe: boolean) {
   localStorage.removeItem(FAN_LOCAL_TOKEN_KEY);
   sessionStorage.removeItem(FAN_SESSION_TOKEN_KEY);
@@ -256,6 +276,7 @@ function syncMemberToServerBestEffort(member: {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(member),
+    keepalive: true,
   }).catch(() => {});
 }
 
@@ -268,6 +289,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   } | null>(null);
   const [fanToken, setFanToken] = useState<string | null>(null);
   const [memberProfile, setMemberProfile] = useState<Member | null>(null);
+  const [hasAdminDoc, setHasAdminDoc] = useState(false);
   const [role, setRole] = useState<UserRole>('member');
   const [isLoading, setIsLoading] = useState(true);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
@@ -277,8 +299,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [selectedCityId, setSelectedCityIdState] = useState<string | null>(null);
   const [cookieConsent, setCookieConsentState] = useState<'all' | 'essential' | null>(null);
   const [rememberedEmail, setRememberedEmail] = useState<string>('');
+  const [lastFirebaseError, setLastFirebaseError] = useState<FirebaseDiagnosticEvent | null>(null);
 
-  // Server-verified Admin session & optional password lock state
+  // Admin session & optional password lock state
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [localAdminUnlocked, setLocalAdminUnlocked] = useState(false);
   const [adminLockEnabled, setAdminLockEnabled] = useState(false);
@@ -290,11 +313,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signingUpRef = useRef(false);
   const serverAdminApiAvailableRef = useRef<boolean | null>(null);
 
+  useEffect(() => {
+    return subscribeFirebaseDiagnostics((evt) => {
+      setLastFirebaseError(evt);
+    });
+  }, []);
+
+  const clearLastFirebaseError = () => setLastFirebaseError(null);
+
   const refreshAdminLockStatus = async () => {
     try {
-      const res = await apiFetchWithRetry('/api/admin/lock-status', {}, 1);
-      const ct = (res.headers.get('content-type') || '').toLowerCase();
-      if (res.ok && ct.includes('application/json')) {
+      const res = await apiFetchWithRetry('/api/admin/lock-status', {}, 0);
+      if (res.ok && isJsonResponse(res)) {
         const data = (await res.json()) as {
           enabled?: boolean;
           hasPassword?: boolean;
@@ -313,7 +343,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { enabled, hasPassword, hasRecoveryWord, serverAvailable: true };
       }
     } catch {
-      // Fall through to local vault check
+      // Static host (Vercel) — fall through cleanly
     }
 
     serverAdminApiAvailableRef.current = false;
@@ -374,14 +404,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setRememberedEmail(savedEmail);
     }
 
-    // Restore server-backed Diary Club session if present
+    // Restore server-backed Diary Club session if running with Express server
     const existingFanToken = loadStoredFanToken();
     if (existingFanToken) {
       apiFetchWithRetry('/api/auth/session', {
         headers: { Authorization: `Bearer ${existingFanToken}` },
-      })
+      }, 0)
         .then(async (res) => {
-          if (!res.ok) throw new Error('expired');
+          if (!res.ok || !isJsonResponse(res)) throw new Error('expired');
           const data = (await res.json()) as { authenticated?: boolean; member?: Member };
           if (data.authenticated && data.member) {
             setFanToken(existingFanToken);
@@ -391,6 +421,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               displayName: data.member.displayName,
             });
             setMemberProfile(data.member);
+            if (data.member.role) setRole(data.member.role);
             if (data.member.confirmed18Plus) setIs18PlusConfirmed(true);
             if (data.member.cityId) setSelectedCityIdState(data.member.cityId);
           } else {
@@ -462,7 +493,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           confirmed18PlusAt: new Date().toISOString(),
         });
       } catch (e) {
-        console.warn('Age flag persistence note:', e);
+        reportNonFatalFirestoreError(e, OperationType.UPDATE, `members/${firebaseUser.uid}`);
       }
     } else if (fanToken) {
       apiFetchWithRetry('/api/auth/profile', {
@@ -476,63 +507,152 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  // Listen to Firebase Auth sessions when Firebase Auth is used
+  const ensureFirestoreMemberProfile = async (
+    user: User,
+    overrides?: {
+      displayName?: string;
+      cityId?: string;
+      segments?: string[];
+    }
+  ): Promise<Member | null> => {
+    const cleanEmail = (user.email || '').trim().toLowerCase();
+    const isVerifiedOwner = isOwnerAdminEmail(cleanEmail) && Boolean(user.emailVerified);
+    const docRef = doc(db, 'members', user.uid);
+    const now = new Date().toISOString();
+
+    try {
+      const snap = await getDoc(docRef);
+      if (!snap.exists()) {
+        const confirmed = localStorage.getItem('dana_confirmed_18_plus') === 'true';
+        const chosenCity =
+          overrides?.cityId || localStorage.getItem('dana_selected_city') || undefined;
+        const newProfile: Member = {
+          uid: user.uid,
+          email: cleanEmail,
+          displayName:
+            overrides?.displayName ||
+            user.displayName ||
+            cleanEmail.split('@')[0] ||
+            'Diary Club Member',
+          role: isVerifiedOwner ? 'super_admin' : 'member',
+          ...(chosenCity ? { cityId: chosenCity } : {}),
+          segments:
+            overrides?.segments && overrides.segments.length > 0
+              ? overrides.segments.slice(0, 10)
+              : ['diary_club'],
+          confirmed18Plus: confirmed,
+          ...(confirmed ? { confirmed18PlusAt: now } : {}),
+          language: 'en',
+          notificationPrefs: {
+            shows: true,
+            presales: true,
+            music: true,
+            offers: false,
+            messages: true,
+          },
+          status: 'active',
+          lastLoginAt: now,
+          createdAt: now,
+        };
+        await setDoc(docRef, newProfile);
+        setDoc(doc(db, 'audit_log', `signup_${user.uid}`), {
+          actorUid: user.uid,
+          actorEmail: cleanEmail,
+          actorRole: 'member',
+          action: 'MEMBER_SIGNUP',
+          targetCollection: 'members',
+          targetId: user.uid,
+          details: {
+            email: cleanEmail,
+            displayName: newProfile.displayName,
+            ...(newProfile.cityId ? { cityId: newProfile.cityId } : {}),
+            source: 'firebase_signup',
+          },
+          timestamp: now,
+        }).catch(() => {});
+        if (isVerifiedOwner) {
+          await setDoc(
+            doc(db, 'admins', user.uid),
+            {
+              email: cleanEmail,
+              role: 'super_admin',
+              grantedAt: now,
+            },
+            { merge: true }
+          ).catch(() => {});
+        }
+        syncMemberToServerBestEffort({
+          uid: user.uid,
+          email: cleanEmail,
+          displayName: newProfile.displayName,
+          cityId: newProfile.cityId,
+          segments: newProfile.segments,
+          confirmed18Plus: confirmed,
+        });
+        setMemberProfile(newProfile);
+        setRole(newProfile.role || 'member');
+        return newProfile;
+      }
+
+      const existingData = snap.data() as Member;
+      if (existingData.status && existingData.status !== 'active') {
+        throw new Error('This Diary Club account has been suspended.');
+      }
+
+      // If owner verified via Google/Email, upgrade member doc role & /admins record if needed
+      if (isVerifiedOwner && existingData.role !== 'super_admin') {
+        await updateDoc(docRef, { role: 'super_admin', lastLoginAt: now }).catch(() => {});
+        await setDoc(
+          doc(db, 'admins', user.uid),
+          { email: cleanEmail, role: 'super_admin', grantedAt: now },
+          { merge: true }
+        ).catch(() => {});
+      } else {
+        await updateDoc(docRef, { lastLoginAt: now }).catch((e) => {
+          reportNonFatalFirestoreError(e, OperationType.UPDATE, `members/${user.uid}`);
+        });
+      }
+
+      const mergedMember: Member = {
+        ...existingData,
+        role: isVerifiedOwner ? 'super_admin' : existingData.role || 'member',
+        lastLoginAt: now,
+      };
+      setMemberProfile(mergedMember);
+      setRole(mergedMember.role || 'member');
+
+      syncMemberToServerBestEffort({
+        uid: user.uid,
+        email: cleanEmail || existingData.email || '',
+        displayName: existingData.displayName || user.displayName || undefined,
+        cityId: existingData.cityId,
+        segments: existingData.segments,
+        confirmed18Plus: existingData.confirmed18Plus,
+      });
+
+      return mergedMember;
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('suspended')) {
+        throw err;
+      }
+      reportNonFatalFirestoreError(err, OperationType.WRITE, `members/${user.uid}`);
+      return null;
+    }
+  };
+
+  // Listen to Firebase Auth state
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
       if (user && !signingUpRef.current) {
-        const cleanEmail = (user.email || '').toLowerCase();
         try {
-          const docRef = doc(db, 'members', user.uid);
-          const snap = await getDoc(docRef);
-
-          if (!snap.exists()) {
-            const confirmed = localStorage.getItem('dana_confirmed_18_plus') === 'true';
-            const newProfile: Member = {
-              uid: user.uid,
-              email: cleanEmail,
-              displayName: user.displayName || user.email?.split('@')[0] || 'Diary Club Member',
-              role: 'member',
-              segments: ['diary_club'],
-              confirmed18Plus: confirmed,
-              ...(confirmed ? { confirmed18PlusAt: new Date().toISOString() } : {}),
-              language: 'en',
-              notificationPrefs: {
-                shows: true,
-                presales: true,
-                music: true,
-                offers: false,
-                messages: true,
-              },
-              status: 'active',
-              lastLoginAt: new Date().toISOString(),
-              createdAt: new Date().toISOString(),
-            };
-            await setDoc(docRef, newProfile);
-            syncMemberToServerBestEffort({
-              uid: user.uid,
-              email: cleanEmail,
-              displayName: newProfile.displayName,
-              segments: newProfile.segments,
-              confirmed18Plus: confirmed,
-            });
-          } else {
-            const data = snap.data() as Member;
-            await updateDoc(docRef, {
-              lastLoginAt: new Date().toISOString(),
-            });
-            syncMemberToServerBestEffort({
-              uid: user.uid,
-              email: cleanEmail || data.email || '',
-              displayName: data.displayName || user.displayName || undefined,
-              cityId: data.cityId,
-              segments: data.segments,
-              confirmed18Plus: data.confirmed18Plus,
-            });
-          }
-        } catch (err) {
-          console.warn('Member sync check:', err);
+          await ensureFirestoreMemberProfile(user);
+        } catch {
+          // If suspended, sign out
+          await fbSignOut(auth).catch(() => {});
         }
+      } else if (!user) {
+        setHasAdminDoc(false);
       }
       setIsLoading(false);
     });
@@ -540,29 +660,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => unsubscribe();
   }, []);
 
-  // Real-time listener on the signed-in Firebase member's profile
+  // Listen in real time to /members/{uid} and /admins/{uid} when Firebase Auth is signed in
   useEffect(() => {
-    const adminActive = Boolean(adminToken || localAdminUnlocked);
     if (!firebaseUser?.uid) {
+      setHasAdminDoc(false);
       if (!serverUser) {
         setMemberProfile(null);
+        setRole(adminToken || localAdminUnlocked ? 'super_admin' : 'member');
       }
-      setRole(adminActive ? 'super_admin' : 'member');
       return;
     }
 
     let cancelled = false;
     let unsubMember: (() => void) | null = null;
+    let unsubAdmin: (() => void) | null = null;
 
     checkFirestoreConnection()
       .then((connected) => {
-        if (cancelled || !connected) {
-          setRole(adminActive ? 'super_admin' : 'member');
-          return;
-        }
-        const docRef = doc(db, 'members', firebaseUser.uid);
+        if (cancelled || !connected) return;
+
+        const memberRef = doc(db, 'members', firebaseUser.uid);
         unsubMember = onSnapshot(
-          docRef,
+          memberRef,
           (snap) => {
             if (snap.exists()) {
               const data = snap.data() as Member;
@@ -571,15 +690,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 setIs18PlusConfirmed(true);
               }
               if (data.cityId && !localStorage.getItem('dana_selected_city')) {
-                setSelectedCityId(data.cityId);
+                setSelectedCityIdState(data.cityId);
               }
-              setRole(adminActive ? 'super_admin' : data.role || 'member');
-            } else {
-              setRole(adminActive ? 'super_admin' : 'member');
+              setRole(data.role || 'member');
             }
           },
           (err) => {
-            console.warn('Member profile listener warning:', err.message);
+            reportNonFatalFirestoreError(
+              err,
+              OperationType.GET,
+              `members/${firebaseUser.uid}`
+            );
+          }
+        );
+
+        const adminRef = doc(db, 'admins', firebaseUser.uid);
+        unsubAdmin = onSnapshot(
+          adminRef,
+          (snap) => {
+            setHasAdminDoc(snap.exists());
+          },
+          () => {
+            setHasAdminDoc(false);
           }
         );
       })
@@ -588,15 +720,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       cancelled = true;
       if (unsubMember) unsubMember();
+      if (unsubAdmin) unsubAdmin();
     };
   }, [firebaseUser?.uid, serverUser, adminToken, localAdminUnlocked]);
 
   const signInWithServer = async (cleanEmail: string, pass: string, rememberMe: boolean) => {
-    const res = await apiFetchWithRetry('/api/auth/signin', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: cleanEmail, password: pass, rememberMe }),
-    });
+    const res = await apiFetchWithRetry(
+      '/api/auth/signin',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail, password: pass, rememberMe }),
+      },
+      0
+    );
     const data = await parseApiJson<{
       authenticated?: boolean;
       token?: string;
@@ -618,15 +755,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       displayName: data.member.displayName,
     });
     setMemberProfile(data.member);
+    setRole(data.member.role || 'member');
     if (data.member.cityId) {
       setSelectedCityId(data.member.cityId);
-    }
-    if (rememberMe) {
-      localStorage.setItem('dana_remembered_email', cleanEmail);
-      setRememberedEmail(cleanEmail);
-    } else {
-      localStorage.removeItem('dana_remembered_email');
-      setRememberedEmail('');
     }
   };
 
@@ -638,19 +769,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     segments: string[],
     rememberMe: boolean
   ) => {
-    const res = await apiFetchWithRetry('/api/auth/signup', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email: cleanEmail,
-        password: pass,
-        displayName: cleanName || cleanEmail.split('@')[0] || 'Diary Club Member',
-        cityId,
-        segments,
-        rememberMe,
-        confirmed18Plus: is18PlusConfirmed,
-      }),
-    });
+    const res = await apiFetchWithRetry(
+      '/api/auth/signup',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: cleanEmail,
+          password: pass,
+          displayName: cleanName || cleanEmail.split('@')[0] || 'Diary Club Member',
+          cityId,
+          segments,
+          rememberMe,
+          confirmed18Plus: is18PlusConfirmed,
+        }),
+      },
+      0
+    );
     const data = await parseApiJson<{
       authenticated?: boolean;
       token?: string;
@@ -669,27 +804,62 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       displayName: data.member.displayName,
     });
     setMemberProfile(data.member);
+    setRole(data.member.role || 'member');
     if (cityId) {
       setSelectedCityId(cityId);
     }
-    if (rememberMe) {
+  };
+
+  const saveRememberedEmail = (cleanEmail: string, rememberMe: boolean) => {
+    if (rememberMe && cleanEmail) {
       localStorage.setItem('dana_remembered_email', cleanEmail);
       setRememberedEmail(cleanEmail);
-    } else {
+    } else if (!rememberMe) {
       localStorage.removeItem('dana_remembered_email');
       setRememberedEmail('');
     }
   };
 
   const signIn = async (email: string, pass: string, rememberMe = true) => {
+    clearLastFirebaseError();
     const cleanEmail = email.trim().toLowerCase();
-    await signInWithServer(cleanEmail, pass, rememberMe);
-    if (rememberMe) {
-      localStorage.setItem('dana_remembered_email', cleanEmail);
-      setRememberedEmail(cleanEmail);
-    } else {
-      localStorage.removeItem('dana_remembered_email');
-      setRememberedEmail('');
+    try {
+      await setPersistence(
+        auth,
+        rememberMe ? browserLocalPersistence : browserSessionPersistence
+      );
+      const cred = await signInWithEmailAndPassword(auth, cleanEmail, pass);
+      await ensureFirestoreMemberProfile(cred.user);
+      saveRememberedEmail(cleanEmail, rememberMe);
+      return;
+    } catch (fbErr) {
+      const code = (fbErr as { code?: string })?.code || '';
+      // If Firebase Email/Password isn't enabled yet or account lives in local Express store,
+      // try Express backend ONLY if an Express JSON endpoint actually exists (not 404 HTML on Vercel).
+      if (
+        code === 'auth/operation-not-allowed' ||
+        code === 'auth/user-not-found' ||
+        code === 'auth/invalid-credential'
+      ) {
+        try {
+          const probe = await fetch('/api/health');
+          if (probe.ok && isJsonResponse(probe)) {
+            await signInWithServer(cleanEmail, pass, rememberMe);
+            saveRememberedEmail(cleanEmail, rememberMe);
+            return;
+          }
+        } catch {
+          // Not running on Express (e.g. Vercel/GitHub static SPA) — surface Firebase error cleanly
+        }
+      }
+
+      const message = formatFirebaseErrorMessage(fbErr);
+      emitFirebaseDiagnostic({
+        source: 'auth',
+        code,
+        message,
+      });
+      throw new Error(message);
     }
   };
 
@@ -701,24 +871,146 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     segments: string[] = ['diary_club'],
     rememberMe = true
   ) => {
+    clearLastFirebaseError();
     const cleanEmail = email.trim().toLowerCase();
     const cleanName = name.trim();
     signingUpRef.current = true;
     try {
-      await signUpWithServer(cleanEmail, pass, cleanName, cityId, segments, rememberMe);
-      if (rememberMe) {
-        localStorage.setItem('dana_remembered_email', cleanEmail);
-        setRememberedEmail(cleanEmail);
-      } else {
-        localStorage.removeItem('dana_remembered_email');
-        setRememberedEmail('');
+      await setPersistence(
+        auth,
+        rememberMe ? browserLocalPersistence : browserSessionPersistence
+      );
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, pass);
+      if (cleanName) {
+        await updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
       }
-    } catch (serverErr) {
-      throw serverErr instanceof Error ? serverErr : new Error('Could not create your account.');
+      await ensureFirestoreMemberProfile(cred.user, {
+        displayName: cleanName || cleanEmail.split('@')[0] || 'Diary Club Member',
+        cityId,
+        segments,
+      });
+      if (cityId) {
+        setSelectedCityId(cityId);
+      }
+      saveRememberedEmail(cleanEmail, rememberMe);
+      return;
+    } catch (fbErr) {
+      const code = (fbErr as { code?: string })?.code || '';
+      if (code === 'auth/operation-not-allowed') {
+        try {
+          const probe = await fetch('/api/health');
+          if (probe.ok && isJsonResponse(probe)) {
+            await signUpWithServer(cleanEmail, pass, cleanName, cityId, segments, rememberMe);
+            saveRememberedEmail(cleanEmail, rememberMe);
+            return;
+          }
+        } catch {
+          // Static Vercel host — surface exact Firebase Console instruction below
+        }
+      }
+
+      const message = formatFirebaseErrorMessage(fbErr);
+      emitFirebaseDiagnostic({
+        source: 'auth',
+        code,
+        message,
+      });
+      throw new Error(message);
     } finally {
       signingUpRef.current = false;
     }
   };
+
+  const sendPasswordReset = async (email: string) => {
+    clearLastFirebaseError();
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) {
+      throw new Error('Please enter your email address first.');
+    }
+    try {
+      await sendPasswordResetEmail(auth, cleanEmail);
+    } catch (err) {
+      const message = formatFirebaseErrorMessage(err);
+      emitFirebaseDiagnostic({
+        source: 'auth',
+        code: (err as { code?: string })?.code,
+        message,
+      });
+      throw new Error(message);
+    }
+  };
+
+  const changeUserPassword = async (newPassword: string, currentPassword?: string) => {
+    clearLastFirebaseError();
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      throw new Error('New password must be between 6 and 128 characters.');
+    }
+
+    if (auth.currentUser) {
+      try {
+        if (currentPassword && auth.currentUser.email) {
+          const cred = EmailAuthProvider.credential(auth.currentUser.email, currentPassword);
+          await reauthenticateWithCredential(auth.currentUser, cred);
+        }
+        await updatePassword(auth.currentUser, newPassword);
+        const now = new Date().toISOString();
+        await updateDoc(doc(db, 'members', auth.currentUser.uid), {
+          passwordUpdatedAt: now,
+        }).catch(() => {});
+        setMemberProfile((prev) => (prev ? { ...prev, passwordUpdatedAt: now } : null));
+        return;
+      } catch (err) {
+        const message = formatFirebaseErrorMessage(err);
+        emitFirebaseDiagnostic({
+          source: 'auth',
+          code: (err as { code?: string })?.code,
+          message,
+        });
+        throw new Error(message);
+      }
+    }
+
+    if (fanToken) {
+      const res = await apiFetchWithRetry(
+        '/api/auth/change-password',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${fanToken}`,
+          },
+          body: JSON.stringify({ currentPassword, newPassword }),
+        },
+        0
+      );
+      const data = await parseApiJson<{ updated?: boolean; error?: string }>(res);
+      if (!res.ok || !data.updated) {
+        throw new Error(data.error || 'Could not update password.');
+      }
+      return;
+    }
+
+    throw new Error('Please sign in first to update your password.');
+  };
+
+  // True when Firestore rules consider the signed-in user an Admin
+  const isOwnerVerified = Boolean(
+    firebaseUser?.email && isOwnerAdminEmail(firebaseUser.email) && firebaseUser.emailVerified
+  );
+  const isFirestoreAdmin = Boolean(firebaseUser && (isOwnerVerified || hasAdminDoc));
+  const hasFirebaseAdminRole = Boolean(
+    firebaseUser && (isFirestoreAdmin || isAdminRoleValue(memberProfile?.role))
+  );
+
+  // Regular fan account with explicit 'member' role is blocked from /admin when lock is OFF
+  const adminAccessDenied = Boolean(
+    (firebaseUser || serverUser) &&
+      !hasFirebaseAdminRole &&
+      !adminToken &&
+      !localAdminUnlocked &&
+      !adminLockEnabled &&
+      memberProfile?.role === 'member'
+  );
 
   const openAdminIfUnlocked = async (): Promise<boolean> => {
     const status = await refreshAdminLockStatus();
@@ -726,11 +1018,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return false;
     }
 
+    // Never auto-unlock admin for a signed-in standard fan account
+    if ((firebaseUser || serverUser) && !hasFirebaseAdminRole) {
+      return false;
+    }
+
+    if (hasFirebaseAdminRole) {
+      setLocalAdminUnlocked(true);
+      return true;
+    }
+
     if (status.serverAvailable) {
       try {
-        const res = await apiFetchWithRetry('/api/admin/open-session', { method: 'POST' }, 1);
-        const ct = (res.headers.get('content-type') || '').toLowerCase();
-        if (res.ok && ct.includes('application/json')) {
+        const res = await apiFetchWithRetry('/api/admin/open-session', { method: 'POST' }, 0);
+        if (res.ok && isJsonResponse(res)) {
           const data = (await res.json()) as {
             authenticated?: boolean;
             token?: string;
@@ -749,10 +1050,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           return false;
         }
       } catch {
-        // Fall back to local unlocked mode if server endpoint unavailable
+        // Fall through
       }
     }
 
+    // On static hosting when passcode lock is OFF, enter admin directly so passcode & recovery can be configured
     setLocalAdminUnlocked(true);
     setRole('super_admin');
     return true;
@@ -761,49 +1063,63 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const unlockAdminWithPassword = async (password: string) => {
     const trimmed = password;
     if (trimmed.length < 4 || trimmed.length > 64) {
-      throw new Error('Password must be between 4 and 64 characters.');
+      throw new Error('Passcode must be between 4 and 64 characters.');
     }
 
-    const res = await apiFetchWithRetry('/api/admin/verify-passcode', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password: trimmed }),
-    });
+    let serverHandled = false;
+    try {
+      const res = await apiFetchWithRetry(
+        '/api/admin/verify-passcode',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: trimmed }),
+        },
+        0
+      );
 
-    if (res.status === 404) {
-      const local = loadLocalAdminVault();
-      if (!local.enabled || !local.passwordSalt || !local.passwordHash) {
+      if (res.status !== 404 && isJsonResponse(res)) {
+        serverHandled = true;
+        const data = (await res.json()) as {
+          authenticated?: boolean;
+          lockEnabled?: boolean;
+          token?: string;
+          passcodeUpdatedAt?: string | null;
+          error?: string;
+        };
+        if (!res.ok || !data.authenticated || !data.token) {
+          throw new Error(data.error || 'Incorrect admin passcode. Please check and try again.');
+        }
+        serverAdminApiAvailableRef.current = true;
+        setAdminToken(data.token);
         setLocalAdminUnlocked(true);
-        setAdminLockEnabled(false);
+        if (typeof data.lockEnabled === 'boolean') {
+          setAdminLockEnabled(data.lockEnabled);
+        }
+        setAdminPasscodeUpdatedAt(data.passcodeUpdatedAt || null);
         setRole('super_admin');
         return;
       }
-      const candidateHash = await hashLocalSecret(trimmed, local.passwordSalt);
-      if (!safeEqualHex(candidateHash, local.passwordHash)) {
-        throw new Error('Incorrect admin password. Please check and try again, or use your recovery word.');
+    } catch (err) {
+      if (serverHandled) {
+        throw err;
       }
+    }
+
+    const local = loadLocalAdminVault();
+    if (!local.enabled || !local.passwordSalt || !local.passwordHash) {
       setLocalAdminUnlocked(true);
+      setAdminLockEnabled(false);
       setRole('super_admin');
       return;
     }
-
-    const data = await parseApiJson<{
-      authenticated?: boolean;
-      lockEnabled?: boolean;
-      token?: string;
-      passcodeUpdatedAt?: string | null;
-      error?: string;
-    }>(res);
-    if (!res.ok || !data.authenticated || !data.token) {
-      throw new Error(data.error || 'Incorrect admin password. Please check and try again.');
+    const candidateHash = await hashLocalSecret(trimmed, local.passwordSalt);
+    if (!safeEqualHex(candidateHash, local.passwordHash)) {
+      throw new Error(
+        'Incorrect admin passcode. Please check and try again, or use your recovery phrase.'
+      );
     }
-    serverAdminApiAvailableRef.current = true;
-    setAdminToken(data.token);
     setLocalAdminUnlocked(true);
-    if (typeof data.lockEnabled === 'boolean') {
-      setAdminLockEnabled(data.lockEnabled);
-    }
-    setAdminPasscodeUpdatedAt(data.passcodeUpdatedAt || null);
     setRole('super_admin');
   };
 
@@ -816,96 +1132,110 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   ) => {
     const cleanWord = recoveryWord.trim().toLowerCase();
     if (cleanWord.length < 3) {
-      throw new Error('Please enter your recovery word.');
+      throw new Error('Please enter your recovery phrase.');
     }
     if (action === 'reset_password') {
       if (!newPassword || newPassword.length < 4 || newPassword.length > 64) {
-        throw new Error('New password must be between 4 and 64 characters.');
+        throw new Error('New passcode must be between 4 and 64 characters.');
       }
       if (newPassword !== confirmPassword) {
-        throw new Error('New password and confirmation do not match.');
+        throw new Error('New passcode and confirmation do not match.');
       }
     }
 
-    const res = await apiFetchWithRetry('/api/admin/recover-password', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        recoveryWord,
-        action,
-        ...(newPassword ? { newPassword, confirmPassword } : {}),
-        ...(newRecoveryWord ? { newRecoveryWord } : {}),
-      }),
-    });
+    let serverHandled = false;
+    try {
+      const res = await apiFetchWithRetry(
+        '/api/admin/recover-password',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            recoveryWord,
+            action,
+            ...(newPassword ? { newPassword, confirmPassword } : {}),
+            ...(newRecoveryWord ? { newRecoveryWord } : {}),
+          }),
+        },
+        0
+      );
 
-    if (res.status === 404) {
-      const local = loadLocalAdminVault();
-      if (!local.enabled || !local.recoverySalt || !local.recoveryHash) {
-        throw new Error('No recovery word is configured.');
-      }
-      const candidateRecHash = await hashLocalSecret(cleanWord, local.recoverySalt);
-      if (!safeEqualHex(candidateRecHash, local.recoveryHash)) {
-        throw new Error('Recovery word did not match. Check spelling and try again.');
-      }
-      const now = new Date().toISOString();
-      if (action === 'disable_lock') {
-        saveLocalAdminVault({ enabled: false, updatedAt: now });
-        setAdminLockEnabled(false);
-        setAdminHasPassword(false);
-        setAdminHasRecoveryWord(false);
-        setAdminPasscodeUpdatedAt(now);
+      if (res.status !== 404 && isJsonResponse(res)) {
+        serverHandled = true;
+        const data = (await res.json()) as {
+          recovered?: boolean;
+          lockEnabled?: boolean;
+          hasPassword?: boolean;
+          hasRecoveryWord?: boolean;
+          token?: string;
+          passcodeUpdatedAt?: string | null;
+          error?: string;
+        };
+        if (!res.ok || !data.recovered || !data.token) {
+          throw new Error(
+            data.error || 'Could not recover admin access with that recovery phrase.'
+          );
+        }
+        setAdminToken(data.token);
         setLocalAdminUnlocked(true);
+        setAdminLockEnabled(Boolean(data.lockEnabled));
+        setAdminHasPassword(Boolean(data.hasPassword));
+        setAdminHasRecoveryWord(Boolean(data.hasRecoveryWord));
+        setAdminPasscodeUpdatedAt(data.passcodeUpdatedAt || new Date().toISOString());
         setRole('super_admin');
         return;
       }
-      const passwordSalt = randomSaltHex();
-      const passwordHash = await hashLocalSecret(newPassword || '', passwordSalt);
-      let recoverySalt = local.recoverySalt;
-      let recoveryHash = local.recoveryHash;
-      if (newRecoveryWord && newRecoveryWord.trim().length >= 3) {
-        recoverySalt = randomSaltHex();
-        recoveryHash = await hashLocalSecret(newRecoveryWord.trim().toLowerCase(), recoverySalt);
+    } catch (err) {
+      if (serverHandled) {
+        throw err;
       }
-      saveLocalAdminVault({
-        enabled: true,
-        passwordSalt,
-        passwordHash,
-        recoverySalt,
-        recoveryHash,
-        updatedAt: now,
-      });
-      setAdminLockEnabled(true);
-      setAdminHasPassword(true);
-      setAdminHasRecoveryWord(true);
+    }
+
+    const local = loadLocalAdminVault();
+    if (!local.enabled || !local.recoverySalt || !local.recoveryHash) {
+      throw new Error('No recovery phrase is configured.');
+    }
+    const candidateRecHash = await hashLocalSecret(cleanWord, local.recoverySalt);
+    if (!safeEqualHex(candidateRecHash, local.recoveryHash)) {
+      throw new Error('Recovery phrase did not match. Check spelling and try again.');
+    }
+    const now = new Date().toISOString();
+    if (action === 'disable_lock') {
+      saveLocalAdminVault({ enabled: false, updatedAt: now });
+      setAdminLockEnabled(false);
+      setAdminHasPassword(false);
+      setAdminHasRecoveryWord(false);
       setAdminPasscodeUpdatedAt(now);
       setLocalAdminUnlocked(true);
       setRole('super_admin');
       return;
     }
-
-    const data = await parseApiJson<{
-      recovered?: boolean;
-      lockEnabled?: boolean;
-      hasPassword?: boolean;
-      hasRecoveryWord?: boolean;
-      token?: string;
-      passcodeUpdatedAt?: string | null;
-      error?: string;
-    }>(res);
-    if (!res.ok || !data.recovered || !data.token) {
-      throw new Error(data.error || 'Could not recover admin access with that recovery word.');
+    const passwordSalt = randomSaltHex();
+    const passwordHash = await hashLocalSecret(newPassword || '', passwordSalt);
+    let recoverySalt = local.recoverySalt;
+    let recoveryHash = local.recoveryHash;
+    if (newRecoveryWord && newRecoveryWord.trim().length >= 3) {
+      recoverySalt = randomSaltHex();
+      recoveryHash = await hashLocalSecret(newRecoveryWord.trim().toLowerCase(), recoverySalt);
     }
-    setAdminToken(data.token);
+    saveLocalAdminVault({
+      enabled: true,
+      passwordSalt,
+      passwordHash,
+      recoverySalt,
+      recoveryHash,
+      updatedAt: now,
+    });
+    setAdminLockEnabled(true);
+    setAdminHasPassword(true);
+    setAdminHasRecoveryWord(true);
+    setAdminPasscodeUpdatedAt(now);
     setLocalAdminUnlocked(true);
-    setAdminLockEnabled(Boolean(data.lockEnabled));
-    setAdminHasPassword(Boolean(data.hasPassword));
-    setAdminHasRecoveryWord(Boolean(data.hasRecoveryWord));
-    setAdminPasscodeUpdatedAt(data.passcodeUpdatedAt || new Date().toISOString());
     setRole('super_admin');
   };
 
   const applyLocalLockSettings = async (
-    action: 'set' | 'enable' | 'disable' | 'clear',
+    action: 'set' | 'enable' | 'disable' | 'clear' | 'update_recovery',
     password?: string,
     recoveryWord?: string
   ) => {
@@ -929,11 +1259,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     if (action === 'enable') {
       if (!existing.passwordHash || !existing.recoveryHash) {
-        throw new Error('Please set a password and recovery word first before turning lock ON.');
+        throw new Error('Please set an admin passcode and recovery phrase first before turning lock ON.');
       }
       saveLocalAdminVault({ ...existing, enabled: true, updatedAt: now });
       setAdminLockEnabled(true);
       setAdminHasPassword(true);
+      setAdminHasRecoveryWord(true);
+      setAdminPasscodeUpdatedAt(now);
+      return;
+    }
+    if (action === 'update_recovery') {
+      const normRec = (recoveryWord || '').trim().toLowerCase();
+      if (normRec.length < 3) {
+        throw new Error('Recovery phrase must be at least 3 characters.');
+      }
+      const recoverySalt = randomSaltHex();
+      const recoveryHash = await hashLocalSecret(normRec, recoverySalt);
+      saveLocalAdminVault({
+        ...existing,
+        recoverySalt,
+        recoveryHash,
+        updatedAt: now,
+      });
       setAdminHasRecoveryWord(true);
       setAdminPasscodeUpdatedAt(now);
       return;
@@ -974,7 +1321,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     const normRec = recoveryWord.trim();
     if (!adminHasRecoveryWord && normRec.length < 3) {
-      throw new Error('Please enter a recovery word (at least 3 characters) for password recovery.');
+      throw new Error(
+        'Please enter a recovery word (at least 3 characters) for password recovery.'
+      );
     }
     if (normRec.length > 0 && normRec.length < 3) {
       throw new Error('Recovery word must be at least 3 characters.');
@@ -985,26 +1334,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
-    const res = await apiFetchWithRetry('/api/admin/lock-settings', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${adminToken}`,
+    const res = await apiFetchWithRetry(
+      '/api/admin/lock-settings',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          action: 'set',
+          password,
+          confirmPassword,
+          recoveryWord,
+        }),
       },
-      body: JSON.stringify({
-        action: 'set',
-        password,
-        confirmPassword,
-        recoveryWord,
-      }),
-    });
+      0
+    );
 
-    if (res.status === 404) {
+    if (res.status === 404 || !isJsonResponse(res)) {
       await applyLocalLockSettings('set', password, recoveryWord);
       return;
     }
 
-    const data = await parseApiJson<{
+    const data = (await res.json()) as {
       updated?: boolean;
       lockEnabled?: boolean;
       hasPassword?: boolean;
@@ -1012,9 +1365,60 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       token?: string;
       passcodeUpdatedAt?: string | null;
       error?: string;
-    }>(res);
+    };
     if (!res.ok || !data.updated || !data.token) {
       throw new Error(data.error || 'Could not save admin password lock.');
+    }
+    setAdminToken(data.token);
+    setAdminLockEnabled(Boolean(data.lockEnabled));
+    setAdminHasPassword(Boolean(data.hasPassword));
+    setAdminHasRecoveryWord(Boolean(data.hasRecoveryWord));
+    setAdminPasscodeUpdatedAt(data.passcodeUpdatedAt || new Date().toISOString());
+  };
+
+  const updateAdminRecoveryPhrase = async (recoveryWord: string) => {
+    const normRec = recoveryWord.trim();
+    if (normRec.length < 3 || normRec.length > 128) {
+      throw new Error('Recovery phrase must be between 3 and 128 characters.');
+    }
+
+    if (!adminToken) {
+      await applyLocalLockSettings('update_recovery', undefined, normRec);
+      return;
+    }
+
+    const res = await apiFetchWithRetry(
+      '/api/admin/lock-settings',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          action: 'update_recovery',
+          recoveryWord: normRec,
+        }),
+      },
+      0
+    );
+
+    if (res.status === 404 || !isJsonResponse(res)) {
+      await applyLocalLockSettings('update_recovery', undefined, normRec);
+      return;
+    }
+
+    const data = (await res.json()) as {
+      updated?: boolean;
+      lockEnabled?: boolean;
+      hasPassword?: boolean;
+      hasRecoveryWord?: boolean;
+      token?: string;
+      passcodeUpdatedAt?: string | null;
+      error?: string;
+    };
+    if (!res.ok || !data.updated || !data.token) {
+      throw new Error(data.error || 'Could not update recovery phrase.');
     }
     setAdminToken(data.token);
     setAdminLockEnabled(Boolean(data.lockEnabled));
@@ -1030,21 +1434,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
-    const res = await apiFetchWithRetry('/api/admin/lock-settings', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${adminToken}`,
+    const res = await apiFetchWithRetry(
+      '/api/admin/lock-settings',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ action }),
       },
-      body: JSON.stringify({ action }),
-    });
+      0
+    );
 
-    if (res.status === 404) {
+    if (res.status === 404 || !isJsonResponse(res)) {
       await applyLocalLockSettings(action);
       return;
     }
 
-    const data = await parseApiJson<{
+    const data = (await res.json()) as {
       updated?: boolean;
       lockEnabled?: boolean;
       hasPassword?: boolean;
@@ -1052,7 +1460,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       token?: string;
       passcodeUpdatedAt?: string | null;
       error?: string;
-    }>(res);
+    };
     if (!res.ok || !data.updated || !data.token) {
       throw new Error(data.error || 'Could not update admin lock state.');
     }
@@ -1069,21 +1477,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
-    const res = await apiFetchWithRetry('/api/admin/lock-settings', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${adminToken}`,
+    const res = await apiFetchWithRetry(
+      '/api/admin/lock-settings',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ action: 'clear' }),
       },
-      body: JSON.stringify({ action: 'clear' }),
-    });
+      0
+    );
 
-    if (res.status === 404) {
+    if (res.status === 404 || !isJsonResponse(res)) {
       await applyLocalLockSettings('clear');
       return;
     }
 
-    const data = await parseApiJson<{
+    const data = (await res.json()) as {
       updated?: boolean;
       lockEnabled?: boolean;
       hasPassword?: boolean;
@@ -1091,7 +1503,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       token?: string;
       passcodeUpdatedAt?: string | null;
       error?: string;
-    }>(res);
+    };
     if (!res.ok || !data.updated || !data.token) {
       throw new Error(data.error || 'Could not clear admin password.');
     }
@@ -1104,10 +1516,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const lockAdminConsole = async () => {
     if (adminToken) {
-      await apiFetchWithRetry('/api/admin/logout', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${adminToken}` },
-      }).catch(() => {});
+      await apiFetchWithRetry(
+        '/api/admin/logout',
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${adminToken}` },
+        },
+        0
+      ).catch(() => {});
     }
     setAdminToken(null);
     setLocalAdminUnlocked(false);
@@ -1117,46 +1533,72 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signOut = async () => {
     await lockAdminConsole();
     if (fanToken) {
-      await apiFetchWithRetry('/api/auth/logout', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${fanToken}` },
-      }).catch(() => {});
+      await apiFetchWithRetry(
+        '/api/auth/logout',
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${fanToken}` },
+        },
+        0
+      ).catch(() => {});
     }
     storeFanToken(null, false);
     setFanToken(null);
     setServerUser(null);
     await fbSignOut(auth).catch(() => {});
     setMemberProfile(null);
+    setHasAdminDoc(false);
     setRole('member');
   };
 
   const updateMemberProfile = async (updates: Partial<Member>) => {
-    const { role: _r, status: _s, uid: _u, ...safeUpdates } = updates;
+    const {
+      role: _r,
+      status: _s,
+      uid: _u,
+      email: _e,
+      createdByAdmin: _cba,
+      adminNotes: _an,
+      ...safeUpdates
+    } = updates;
     if (firebaseUser?.uid) {
-      const ref = doc(db, 'members', firebaseUser.uid);
-      await updateDoc(ref, safeUpdates);
-      syncMemberToServerBestEffort({
-        uid: firebaseUser.uid,
-        email: firebaseUser.email || memberProfile?.email || '',
-        displayName: safeUpdates.displayName || memberProfile?.displayName,
-        cityId: safeUpdates.cityId ?? memberProfile?.cityId,
-        segments: safeUpdates.segments ?? memberProfile?.segments,
-        confirmed18Plus: safeUpdates.confirmed18Plus ?? memberProfile?.confirmed18Plus,
-      });
-      setMemberProfile((prev) => (prev ? { ...prev, ...safeUpdates } : null));
-      return;
+      try {
+        const ref = doc(db, 'members', firebaseUser.uid);
+        await updateDoc(ref, safeUpdates);
+        syncMemberToServerBestEffort({
+          uid: firebaseUser.uid,
+          email: firebaseUser.email || memberProfile?.email || '',
+          displayName: safeUpdates.displayName || memberProfile?.displayName,
+          cityId: safeUpdates.cityId ?? memberProfile?.cityId,
+          segments: safeUpdates.segments ?? memberProfile?.segments,
+          confirmed18Plus: safeUpdates.confirmed18Plus ?? memberProfile?.confirmed18Plus,
+        });
+        setMemberProfile((prev) => (prev ? { ...prev, ...safeUpdates } : null));
+        return;
+      } catch (err) {
+        reportNonFatalFirestoreError(
+          err,
+          OperationType.UPDATE,
+          `members/${firebaseUser.uid}`
+        );
+        throw new Error(formatFirebaseErrorMessage(err));
+      }
     }
 
     if (fanToken) {
-      const res = await apiFetchWithRetry('/api/auth/profile', {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${fanToken}`,
+      const res = await apiFetchWithRetry(
+        '/api/auth/profile',
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${fanToken}`,
+          },
+          body: JSON.stringify(safeUpdates),
         },
-        body: JSON.stringify(safeUpdates),
-      });
-      if (res.ok) {
+        0
+      );
+      if (res.ok && isJsonResponse(res)) {
         const data = (await res.json()) as { member?: Member };
         if (data.member) {
           setMemberProfile(data.member);
@@ -1172,24 +1614,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         uid: firebaseUser.uid,
         email: firebaseUser.email,
         displayName: memberProfile?.displayName || firebaseUser.displayName,
+        emailVerified: firebaseUser.emailVerified,
+        providerIds: firebaseUser.providerData.map((p) => p.providerId),
       }
     : serverUser
     ? {
         uid: serverUser.uid,
         email: memberProfile?.email || serverUser.email,
         displayName: memberProfile?.displayName || serverUser.displayName,
+        emailVerified: true,
+        providerIds: ['password'],
       }
     : null;
 
-  const isAdmin = Boolean(adminToken || localAdminUnlocked);
+  const isAdmin = Boolean(hasFirebaseAdminRole || Boolean(adminToken) || localAdminUnlocked);
 
   return (
     <AuthContext.Provider
       value={{
         currentUser,
         memberProfile,
-        role,
+        role: isFirestoreAdmin && !isAdminRoleValue(role) ? 'super_admin' : role,
         isAdmin,
+        isFirestoreAdmin,
+        adminAccessDenied,
         adminToken,
         fanToken,
         adminLockEnabled,
@@ -1200,6 +1648,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isLoading,
         is18PlusConfirmed,
         rememberedEmail,
+        lastFirebaseError,
+        clearLastFirebaseError,
         theme,
         toggleTheme,
         atmosphere,
@@ -1213,11 +1663,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setCookieConsent,
         signIn,
         signUp,
+        sendPasswordReset,
+        changeUserPassword,
         signOut,
         openAdminIfUnlocked,
         unlockAdminWithPassword,
         recoverAdminWithWord,
         setAdminPasswordLock,
+        updateAdminRecoveryPhrase,
         toggleAdminLock,
         clearAdminPasswordLock,
         lockAdminConsole,

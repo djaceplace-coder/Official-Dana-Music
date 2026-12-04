@@ -163,6 +163,7 @@
         "status": { "type": "string", "enum": ["active", "suspended", "removed"] },
         "adminNotes": { "type": "string", "maxLength": 1000 },
         "createdByAdmin": { "type": "boolean" },
+        "passwordUpdatedAt": { "type": "string", "maxLength": 50 },
         "lastLoginAt": { "type": "string", "maxLength": 50 },
         "createdAt": { "type": "string", "maxLength": 50 }
       },
@@ -270,6 +271,7 @@
         "city": { "type": "string", "maxLength": 100 },
         "message": { "type": "string", "maxLength": 3000 },
         "outlet": { "type": "string", "maxLength": 150 },
+        "venueName": { "type": "string", "maxLength": 150 },
         "deadline": { "type": "string", "maxLength": 50 },
         "proposedDate": { "type": "string", "maxLength": 50 },
         "capacity": { "type": "string", "maxLength": 50 },

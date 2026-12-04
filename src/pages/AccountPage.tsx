@@ -1,14 +1,23 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   Bell,
   Check,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Lock,
   LogOut,
+  Mail,
   MapPin,
   MessageSquare,
   Package,
+  Settings,
   Shield,
   Ticket,
   User as UserIcon,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useDatabase } from '../context/DatabaseContext';
@@ -21,12 +30,36 @@ interface AccountPageProps {
 }
 
 export const AccountPage: React.FC<AccountPageProps> = ({ navigate }) => {
-  const { currentUser, memberProfile, isAdmin, signOut, updateMemberProfile, setSelectedCityId } =
-    useAuth();
+  const {
+    currentUser,
+    memberProfile,
+    role,
+    isAdmin,
+    lastFirebaseError,
+    clearLastFirebaseError,
+    signOut,
+    updateMemberProfile,
+    setSelectedCityId,
+    changeUserPassword,
+    sendPasswordReset,
+  } = useAuth();
   const { cities, notifications, orders, inquiries, markNotificationRead, openOrderRequest } =
     useDatabase();
-  const [activeTab, setActiveTab] = useState<'overview' | 'orders' | 'messages' | 'alerts'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'settings' | 'orders' | 'messages' | 'alerts'>('overview');
   const [savedNotice, setSavedNotice] = useState(false);
+
+  // Security & password management state
+  const [currentPwd, setCurrentPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+  const [confirmPwd, setConfirmPwd] = useState('');
+  const [showCurrentPwd, setShowCurrentPwd] = useState(false);
+  const [showNewPwd, setShowNewPwd] = useState(false);
+  const [showConfirmPwd, setShowConfirmPwd] = useState(false);
+  const [pwdLoading, setPwdLoading] = useState(false);
+  const [pwdError, setPwdError] = useState('');
+  const [pwdSuccess, setPwdSuccess] = useState('');
+  const [resetLoading, setResetLoading] = useState(false);
+  const [resetSuccess, setResetSuccess] = useState('');
 
   if (!currentUser) {
     return (
@@ -68,6 +101,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({ navigate }) => {
     (i) => currentUser.email && i.email.toLowerCase() === currentUser.email.toLowerCase()
   );
   const currentCity = cities.find((c) => c.id === memberProfile?.cityId);
+  const hasPasswordProvider = Boolean(currentUser.providerIds?.includes('password'));
 
   const handleCityChange = async (newCityId: string) => {
     setSelectedCityId(newCityId);
@@ -93,9 +127,75 @@ export const AccountPage: React.FC<AccountPageProps> = ({ navigate }) => {
     setTimeout(() => setSavedNotice(false), 1800);
   };
 
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwdError('');
+    setPwdSuccess('');
+
+    if (newPwd.length < 6) {
+      setPwdError('New password must be at least 6 characters long.');
+      return;
+    }
+    if (newPwd !== confirmPwd) {
+      setPwdError('New password and confirmation do not match.');
+      return;
+    }
+
+    setPwdLoading(true);
+    try {
+      await changeUserPassword(newPwd, currentPwd || undefined);
+      setCurrentPwd('');
+      setNewPwd('');
+      setConfirmPwd('');
+      setPwdSuccess('Your account password has been updated.');
+    } catch (err) {
+      setPwdError(err instanceof Error ? err.message : 'Unable to update password.');
+    } finally {
+      setPwdLoading(false);
+    }
+  };
+
+  const handleSendResetEmail = async () => {
+    if (!currentUser.email) return;
+    setPwdError('');
+    setResetSuccess('');
+    setResetLoading(true);
+    try {
+      await sendPasswordReset(currentUser.email);
+      setResetSuccess(`Password reset email sent to ${currentUser.email}.`);
+    } catch (err) {
+      setPwdError(err instanceof Error ? err.message : 'Unable to send reset email.');
+    } finally {
+      setResetLoading(false);
+    }
+  };
+
   return (
     <div className="space-y-8 pb-16">
       <SEOHead title="My Diary Hub — DANA Official" canonicalPath="/account" />
+
+      {lastFirebaseError && (
+        <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/30 flex items-start justify-between gap-3 text-xs text-red-300">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="font-semibold text-red-200">
+                Firebase Sync Notice ({lastFirebaseError.source.toUpperCase()}
+                {lastFirebaseError.code ? ` · ${lastFirebaseError.code}` : ''})
+              </p>
+              <p>{lastFirebaseError.message}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={clearLastFirebaseError}
+            className="p-1 rounded-lg hover:bg-white/10 text-red-300"
+            aria-label="Dismiss notice"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Top Account Header */}
       <section className="p-6 sm:p-8 rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -106,7 +206,13 @@ export const AccountPage: React.FC<AccountPageProps> = ({ navigate }) => {
           <h1 className="font-display text-3xl font-semibold text-[var(--text-primary)]">
             Welcome back, {memberProfile?.displayName || currentUser.displayName || 'Member'}
           </h1>
-          <p className="text-xs text-[var(--text-muted)]">{currentUser.email}</p>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
+            <span>{currentUser.email}</span>
+            <span>·</span>
+            <span className="font-mono uppercase text-[10px] px-2 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--accent)]">
+              Role: {role === 'member' ? 'Member' : role.replace('_', ' ')}
+            </span>
+          </div>
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
@@ -143,7 +249,18 @@ export const AccountPage: React.FC<AccountPageProps> = ({ navigate }) => {
           }`}
         >
           <UserIcon className="w-3.5 h-3.5" />
-          <span>Pass &amp; Preferences</span>
+          <span>Member Pass</span>
+        </button>
+        <button
+          onClick={() => setActiveTab('settings')}
+          className={`px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap ${
+            activeTab === 'settings'
+              ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          <Settings className="w-3.5 h-3.5" />
+          <span>User Settings</span>
         </button>
         <button
           onClick={() => setActiveTab('orders')}
@@ -196,6 +313,67 @@ export const AccountPage: React.FC<AccountPageProps> = ({ navigate }) => {
           </div>
 
           <div className="lg:col-span-7 space-y-6">
+            <div className="p-6 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)] space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display text-xl font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                  <MapPin className="w-4 h-4 text-[var(--accent)]" />
+                  <span>Diary Club Profile Summary</span>
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('settings')}
+                  className="px-3.5 py-1.5 rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)] text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>Change Password &amp; Settings</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="p-3.5 rounded-xl bg-[var(--bg-elevated)]/60 border border-[var(--border-subtle)] space-y-1">
+                  <p className="font-mono uppercase text-[10px] text-[var(--text-muted)]">
+                    Home City Hub
+                  </p>
+                  <p className="font-semibold text-[var(--text-primary)]">
+                    {currentCity
+                      ? `${currentCity.name}, ${currentCity.state} (${currentCity.country})`
+                      : 'Biel/Bienne, BE (Switzerland)'}
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-[var(--bg-elevated)]/60 border border-[var(--border-subtle)] space-y-1">
+                  <p className="font-mono uppercase text-[10px] text-[var(--text-muted)]">
+                    Sign-In Method
+                  </p>
+                  <p className="font-semibold text-[var(--text-primary)]">Email &amp; Password</p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('settings')}
+                  className="px-4 py-2 rounded-xl border border-[var(--border-strong)] text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] inline-flex items-center gap-1.5"
+                >
+                  <Settings className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span>Open User Settings &amp; Password</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('orders')}
+                  className="px-4 py-2 rounded-xl border border-[var(--border-strong)] text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] inline-flex items-center gap-1.5"
+                >
+                  <Ticket className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span>My Orders ({myOrders.length})</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'settings' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          <div className="lg:col-span-6 space-y-6">
             <div className="p-6 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)] space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-xl font-semibold text-[var(--text-primary)] flex items-center gap-2">
@@ -257,6 +435,161 @@ export const AccountPage: React.FC<AccountPageProps> = ({ navigate }) => {
                   );
                 })}
               </div>
+            </div>
+          </div>
+
+          <div className="lg:col-span-6 space-y-6">
+            {/* Security & Password Settings */}
+            <div className="p-6 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)] space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display text-xl font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-[var(--accent)]" />
+                  <span>Account Security &amp; Password</span>
+                </h2>
+                <span className="text-[11px] font-mono text-[var(--text-muted)]">
+                  Auth: Email &amp; Password
+                </span>
+              </div>
+
+              <p className="text-xs text-[var(--text-secondary)]">
+                Change your Diary Club account password anytime below or send a password reset link
+                to your email.
+              </p>
+
+              {pwdError && (
+                <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-400">
+                  {pwdError}
+                </div>
+              )}
+              {pwdSuccess && (
+                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-400 flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{pwdSuccess}</span>
+                </div>
+              )}
+              {resetSuccess && (
+                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-400 flex items-center gap-2">
+                  <Mail className="w-4 h-4 shrink-0" />
+                  <span>{resetSuccess}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleChangePassword} className="space-y-3">
+                {hasPasswordProvider && (
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="account-current-password"
+                      className="text-xs font-semibold text-[var(--text-primary)]"
+                    >
+                      Current Password *
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="account-current-password"
+                        type={showCurrentPwd ? 'text' : 'password'}
+                        required
+                        autoComplete="current-password"
+                        value={currentPwd}
+                        onChange={(e) => setCurrentPwd(e.target.value)}
+                        placeholder="Enter your current password"
+                        className="w-full pl-3.5 pr-10 py-2.5 text-sm rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowCurrentPwd((prev) => !prev)}
+                        aria-label={showCurrentPwd ? 'Hide current password' : 'Show current password'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      >
+                        {showCurrentPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="account-new-password"
+                      className="text-xs font-semibold text-[var(--text-primary)]"
+                    >
+                      New Password (6+ chars) *
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="account-new-password"
+                        type={showNewPwd ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        value={newPwd}
+                        onChange={(e) => setNewPwd(e.target.value)}
+                        placeholder="At least 6 characters"
+                        className="w-full pl-3.5 pr-10 py-2.5 text-sm rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowNewPwd((prev) => !prev)}
+                        aria-label={showNewPwd ? 'Hide new password' : 'Show new password'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      >
+                        {showNewPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="account-confirm-password"
+                      className="text-xs font-semibold text-[var(--text-primary)]"
+                    >
+                      Confirm New Password *
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="account-confirm-password"
+                        type={showConfirmPwd ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        value={confirmPwd}
+                        onChange={(e) => setConfirmPwd(e.target.value)}
+                        placeholder="Repeat new password"
+                        className="w-full pl-3.5 pr-10 py-2.5 text-sm rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPwd((prev) => !prev)}
+                        aria-label={showConfirmPwd ? 'Hide confirm password' : 'Show confirm password'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      >
+                        {showConfirmPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <button
+                    type="submit"
+                    disabled={pwdLoading}
+                    className="px-4 py-2.5 rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>{pwdLoading ? 'Updating Password...' : 'Update Account Password'}</span>
+                  </button>
+
+                  {currentUser.email && (
+                    <button
+                      type="button"
+                      disabled={resetLoading}
+                      onClick={handleSendResetEmail}
+                      className="px-3.5 py-2 rounded-xl border border-[var(--border-strong)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      <span>{resetLoading ? 'Sending Email...' : 'Send Password Reset Email'}</span>
+                    </button>
+                  )}
+                </div>
+              </form>
             </div>
           </div>
         </div>

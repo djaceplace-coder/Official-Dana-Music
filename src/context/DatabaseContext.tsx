@@ -14,7 +14,13 @@ import {
   DocumentSnapshot,
   QuerySnapshot,
 } from 'firebase/firestore';
-import { auth, checkFirestoreConnection, db } from '../firebase/config';
+import { createUserWithEmailAndPassword, updateProfile as fbUpdateProfile } from 'firebase/auth';
+import { auth, checkFirestoreConnection, db, withSecondaryAuth } from '../firebase/config';
+import {
+  OperationType,
+  formatFirebaseErrorMessage,
+  reportNonFatalFirestoreError,
+} from '../firebase/errors';
 import {
   ArtistProfile,
   AuditLogEntry,
@@ -121,7 +127,10 @@ interface DatabaseContextType {
   syncSeedDataToFirestore: () => Promise<void>;
   updateArtistProfile: (updates: Partial<ArtistProfile>) => Promise<void>;
   updateSiteSettings: (updates: Partial<SiteSettings>) => Promise<void>;
-  createMemberFromAdmin: (memberData: Omit<Member, 'uid' | 'createdAt'>) => Promise<string>;
+  createMemberFromAdmin: (
+    memberData: Omit<Member, 'uid' | 'createdAt'>,
+    password?: string
+  ) => Promise<string>;
   updateMemberFromAdmin: (uid: string, updates: Partial<Member>) => Promise<void>;
   deleteMemberFromAdmin: (uid: string) => Promise<void>;
   addRelease: (release: Omit<Release, 'id'>) => Promise<string>;
@@ -202,8 +211,28 @@ function sanitizeFooterText(raw: string | undefined): string {
   return raw.replace(/officialdanamusic\.ch/gi, 'officialdanamusic.online');
 }
 
+const ADMIN_ROLE_SET = new Set([
+  'super_admin',
+  'content_admin',
+  'tour_admin',
+  'fan_support',
+  'partnerships',
+]);
+
+function isAdminRole(role?: string | null): boolean {
+  return Boolean(role && ADMIN_ROLE_SET.has(role));
+}
+
 export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { currentUser, role, isAdmin, adminToken, fanToken, isLoading: authLoading } = useAuth();
+  const {
+    currentUser,
+    role,
+    isAdmin,
+    isFirestoreAdmin,
+    adminToken,
+    fanToken,
+    isLoading: authLoading,
+  } = useAuth();
   const [artistProfile, setArtistProfile] = useState<ArtistProfile>(SEED_ARTIST_PROFILE);
   const [releases, setReleases] = useState<Release[]>(SEED_RELEASES);
   const [tracks, setTracks] = useState<Track[]>(SEED_TRACKS);
@@ -226,6 +255,7 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [isLiveConnected, setIsLiveConnected] = useState(false);
 
   const hasAutoSyncedRef = useRef(false);
+  const catalogHydratedRef = useRef(false);
 
   const openOrderRequest = (payload: OrderModalPayload) => {
     setOrderModalPayload(payload);
@@ -362,9 +392,10 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   };
 
-  // Public catalog hydration (one-time REST fetch for visitors; live onSnapshot only when Firebase-authenticated)
+  // Public catalog hydration (single one-time fetch per session to preserve Firestore read quota)
   useEffect(() => {
-    if (!isLiveConnected) return;
+    if (!isLiveConnected || catalogHydratedRef.current) return;
+    catalogHydratedRef.current = true;
 
     let cancelled = false;
 
@@ -391,11 +422,11 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             shortBio:
               (data.shortBio || '').includes('Like A Girl') ? data.shortBio : SEED_ARTIST_PROFILE.shortBio,
           });
-        } else if (isAdmin && currentUser && !hasAutoSyncedRef.current) {
+        } else if (isFirestoreAdmin && auth.currentUser && !hasAutoSyncedRef.current) {
           hasAutoSyncedRef.current = true;
           syncSeedDataToFirestore().catch(() => {});
         }
-      } else if (isAdmin && currentUser && !hasAutoSyncedRef.current) {
+      } else if (isFirestoreAdmin && auth.currentUser && !hasAutoSyncedRef.current) {
         hasAutoSyncedRef.current = true;
         syncSeedDataToFirestore().catch(() => {});
       }
@@ -524,45 +555,24 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     };
 
-    if (authLoading || !auth.currentUser) {
-      Promise.allSettled([
-        getDoc(doc(db, 'artist_profile', 'main')).then(handleProfileSnap),
-        getDoc(doc(db, 'site_settings', 'global')).then(handleSettingsSnap),
-        getDocs(collection(db, 'releases')).then(handleReleasesSnap),
-        getDocs(collection(db, 'tracks')).then(handleTracksSnap),
-        getDocs(collection(db, 'shows')).then(handleShowsSnap),
-        getDocs(collection(db, 'cities')).then(handleCitiesSnap),
-        getDocs(collection(db, 'venues')).then(handleVenuesSnap),
-        getDocs(collection(db, 'offers')).then(handleOffersSnap),
-        getDocs(collection(db, 'news_posts')).then(handleNewsSnap),
-        getDocs(collection(db, 'copy_items')).then(handleCopySnap),
-        getDocs(collection(db, 'merch_items')).then(handleMerchSnap),
-      ]).catch(() => {});
-
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    const unsubs = [
-      onSnapshot(doc(db, 'artist_profile', 'main'), handleProfileSnap, () => {}),
-      onSnapshot(doc(db, 'site_settings', 'global'), handleSettingsSnap, () => {}),
-      onSnapshot(collection(db, 'releases'), handleReleasesSnap, () => {}),
-      onSnapshot(collection(db, 'tracks'), handleTracksSnap, () => {}),
-      onSnapshot(collection(db, 'shows'), handleShowsSnap, () => {}),
-      onSnapshot(collection(db, 'cities'), handleCitiesSnap, () => {}),
-      onSnapshot(collection(db, 'venues'), handleVenuesSnap, () => {}),
-      onSnapshot(collection(db, 'offers'), handleOffersSnap, () => {}),
-      onSnapshot(collection(db, 'news_posts'), handleNewsSnap, () => {}),
-      onSnapshot(collection(db, 'copy_items'), handleCopySnap, () => {}),
-      onSnapshot(collection(db, 'merch_items'), handleMerchSnap, () => {}),
-    ];
+    Promise.allSettled([
+      getDoc(doc(db, 'artist_profile', 'main')).then(handleProfileSnap),
+      getDoc(doc(db, 'site_settings', 'global')).then(handleSettingsSnap),
+      getDocs(collection(db, 'releases')).then(handleReleasesSnap),
+      getDocs(collection(db, 'tracks')).then(handleTracksSnap),
+      getDocs(collection(db, 'shows')).then(handleShowsSnap),
+      getDocs(collection(db, 'cities')).then(handleCitiesSnap),
+      getDocs(collection(db, 'venues')).then(handleVenuesSnap),
+      getDocs(collection(db, 'offers')).then(handleOffersSnap),
+      getDocs(collection(db, 'news_posts')).then(handleNewsSnap),
+      getDocs(collection(db, 'copy_items')).then(handleCopySnap),
+      getDocs(collection(db, 'merch_items')).then(handleMerchSnap),
+    ]).catch(() => {});
 
     return () => {
       cancelled = true;
-      unsubs.forEach((unsub) => unsub());
     };
-  }, [isLiveConnected, authLoading, isAdmin, currentUser?.uid]);
+  }, [isLiveConnected, isFirestoreAdmin]);
 
   // Protected Firestore listeners (best-effort alongside authoritative server sync)
   useEffect(() => {
@@ -581,7 +591,7 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     const unsubs: Array<() => void> = [];
 
-    if (isAdmin && auth.currentUser) {
+    if (isFirestoreAdmin && auth.currentUser) {
       unsubs.push(
         onSnapshot(
           collection(db, 'members'),
@@ -598,7 +608,7 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               );
             });
           },
-          () => {}
+          (err) => reportNonFatalFirestoreError(err, OperationType.LIST, 'members')
         )
       );
 
@@ -606,7 +616,155 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         onSnapshot(
           collection(db, 'inquiries'),
           (snapshot) => {
-            if (!snapshot.empty) {
+            const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as Inquiry));
+            setInquiries((prev) => {
+              const map = new Map<string, Inquiry>();
+              prev.forEach((i) => map.set(i.id, i));
+              items.forEach((i) => map.set(i.id, i));
+              return Array.from(map.values()).sort((a, b) =>
+                (b.createdAt || '').localeCompare(a.createdAt || '')
+              );
+            });
+          },
+          (err) => reportNonFatalFirestoreError(err, OperationType.LIST, 'inquiries')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'orders'),
+          (snapshot) => {
+            const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as OrderRequest));
+            setOrders((prev) => {
+              const map = new Map<string, OrderRequest>();
+              prev.forEach((o) => map.set(o.id, o));
+              items.forEach((o) => map.set(o.id, o));
+              return Array.from(map.values()).sort((a, b) =>
+                (b.createdAt || '').localeCompare(a.createdAt || '')
+              );
+            });
+          },
+          (err) => reportNonFatalFirestoreError(err, OperationType.LIST, 'orders')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'conversations'),
+          (snapshot) => {
+            const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as Conversation));
+            setConversations((prev) => {
+              const map = new Map<string, Conversation>();
+              prev.forEach((c) => map.set(c.id, c));
+              items.forEach((c) => map.set(c.id, c));
+              return Array.from(map.values()).sort((a, b) =>
+                (b.lastMessageAt || b.createdAt || '').localeCompare(
+                  a.lastMessageAt || a.createdAt || ''
+                )
+              );
+            });
+          },
+          (err) => reportNonFatalFirestoreError(err, OperationType.LIST, 'conversations')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'audit_log'),
+          (snapshot) => {
+            const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as AuditLogEntry));
+            setAuditLogs((prev) => {
+              const map = new Map<string, AuditLogEntry>();
+              prev.forEach((l) => map.set(l.id, l));
+              items.forEach((l) => map.set(l.id, l));
+              return Array.from(map.values()).sort((a, b) =>
+                (b.timestamp || '').localeCompare(a.timestamp || '')
+              );
+            });
+          },
+          (err) => reportNonFatalFirestoreError(err, OperationType.LIST, 'audit_log')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'notifications'),
+          (snapshot) => {
+            const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as NotificationItem));
+            setNotifications((prev) => {
+              const map = new Map<string, NotificationItem>();
+              prev.forEach((n) => map.set(n.id, n));
+              items.forEach((n) => map.set(n.id, n));
+              return Array.from(map.values()).sort((a, b) =>
+                (b.createdAt || '').localeCompare(a.createdAt || '')
+              );
+            });
+          },
+          (err) => reportNonFatalFirestoreError(err, OperationType.LIST, 'notifications')
+        )
+      );
+    } else if (currentUser?.uid && auth.currentUser) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'conversations'), where('memberUid', '==', currentUser.uid)),
+          (snapshot) => {
+            const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as Conversation));
+            setConversations((prev) => {
+              const map = new Map<string, Conversation>();
+              prev.forEach((c) => map.set(c.id, c));
+              items.forEach((c) => map.set(c.id, c));
+              return Array.from(map.values()).sort((a, b) =>
+                (b.lastMessageAt || b.createdAt || '').localeCompare(
+                  a.lastMessageAt || a.createdAt || ''
+                )
+              );
+            });
+          },
+          (err) => reportNonFatalFirestoreError(err, OperationType.LIST, 'conversations')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'notifications'), where('uid', '==', currentUser.uid)),
+          (snapshot) => {
+            const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as NotificationItem));
+            setNotifications((prev) => {
+              const map = new Map<string, NotificationItem>();
+              prev.forEach((n) => map.set(n.id, n));
+              items.forEach((n) => map.set(n.id, n));
+              return Array.from(map.values()).sort((a, b) =>
+                (b.createdAt || '').localeCompare(a.createdAt || '')
+              );
+            });
+          },
+          (err) => reportNonFatalFirestoreError(err, OperationType.LIST, 'notifications')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'orders'), where('memberUid', '==', currentUser.uid)),
+          (snapshot) => {
+            const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as OrderRequest));
+            setOrders((prev) => {
+              const map = new Map<string, OrderRequest>();
+              prev.forEach((o) => map.set(o.id, o));
+              items.forEach((o) => map.set(o.id, o));
+              return Array.from(map.values()).sort((a, b) =>
+                (b.createdAt || '').localeCompare(a.createdAt || '')
+              );
+            });
+          },
+          (err) => reportNonFatalFirestoreError(err, OperationType.LIST, 'orders')
+        )
+      );
+
+      if (currentUser.email) {
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, 'inquiries'), where('email', '==', currentUser.email.toLowerCase())),
+            (snapshot) => {
               const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as Inquiry));
               setInquiries((prev) => {
                 const map = new Map<string, Inquiry>();
@@ -616,161 +774,17 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   (b.createdAt || '').localeCompare(a.createdAt || '')
                 );
               });
-            }
-          },
-          () => {}
-        )
-      );
-
-      unsubs.push(
-        onSnapshot(
-          collection(db, 'orders'),
-          (snapshot) => {
-            if (!snapshot.empty) {
-              const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as OrderRequest));
-              setOrders((prev) => {
-                const map = new Map<string, OrderRequest>();
-                prev.forEach((o) => map.set(o.id, o));
-                items.forEach((o) => map.set(o.id, o));
-                return Array.from(map.values()).sort((a, b) =>
-                  (b.createdAt || '').localeCompare(a.createdAt || '')
-                );
-              });
-            }
-          },
-          () => {}
-        )
-      );
-
-      unsubs.push(
-        onSnapshot(
-          collection(db, 'conversations'),
-          (snapshot) => {
-            if (!snapshot.empty) {
-              const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as Conversation));
-              setConversations((prev) => {
-                const map = new Map<string, Conversation>();
-                prev.forEach((c) => map.set(c.id, c));
-                items.forEach((c) => map.set(c.id, c));
-                return Array.from(map.values()).sort((a, b) =>
-                  (b.lastMessageAt || b.createdAt || '').localeCompare(
-                    a.lastMessageAt || a.createdAt || ''
-                  )
-                );
-              });
-            }
-          },
-          () => {}
-        )
-      );
-
-      unsubs.push(
-        onSnapshot(
-          collection(db, 'audit_log'),
-          (snapshot) => {
-            if (!snapshot.empty) {
-              const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as AuditLogEntry));
-              setAuditLogs((prev) => {
-                const map = new Map<string, AuditLogEntry>();
-                prev.forEach((l) => map.set(l.id, l));
-                items.forEach((l) => map.set(l.id, l));
-                return Array.from(map.values()).sort((a, b) =>
-                  (b.timestamp || '').localeCompare(a.timestamp || '')
-                );
-              });
-            }
-          },
-          () => {}
-        )
-      );
-
-      unsubs.push(
-        onSnapshot(
-          collection(db, 'notifications'),
-          (snapshot) => {
-            if (!snapshot.empty) {
-              const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as NotificationItem));
-              setNotifications((prev) => {
-                const map = new Map<string, NotificationItem>();
-                prev.forEach((n) => map.set(n.id, n));
-                items.forEach((n) => map.set(n.id, n));
-                return Array.from(map.values()).sort((a, b) =>
-                  (b.createdAt || '').localeCompare(a.createdAt || '')
-                );
-              });
-            }
-          },
-          () => {}
-        )
-      );
-    } else if (currentUser?.uid && auth.currentUser) {
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'conversations'), where('memberUid', '==', currentUser.uid)),
-          (snapshot) => {
-            if (!snapshot.empty) {
-              const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as Conversation));
-              setConversations((prev) => {
-                const map = new Map<string, Conversation>();
-                prev.forEach((c) => map.set(c.id, c));
-                items.forEach((c) => map.set(c.id, c));
-                return Array.from(map.values()).sort((a, b) =>
-                  (b.lastMessageAt || b.createdAt || '').localeCompare(
-                    a.lastMessageAt || a.createdAt || ''
-                  )
-                );
-              });
-            }
-          },
-          () => {}
-        )
-      );
-
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'notifications'), where('uid', '==', currentUser.uid)),
-          (snapshot) => {
-            if (!snapshot.empty) {
-              const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as NotificationItem));
-              setNotifications((prev) => {
-                const map = new Map<string, NotificationItem>();
-                prev.forEach((n) => map.set(n.id, n));
-                items.forEach((n) => map.set(n.id, n));
-                return Array.from(map.values()).sort((a, b) =>
-                  (b.createdAt || '').localeCompare(a.createdAt || '')
-                );
-              });
-            }
-          },
-          () => {}
-        )
-      );
-
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'orders'), where('memberUid', '==', currentUser.uid)),
-          (snapshot) => {
-            if (!snapshot.empty) {
-              const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as OrderRequest));
-              setOrders((prev) => {
-                const map = new Map<string, OrderRequest>();
-                prev.forEach((o) => map.set(o.id, o));
-                items.forEach((o) => map.set(o.id, o));
-                return Array.from(map.values()).sort((a, b) =>
-                  (b.createdAt || '').localeCompare(a.createdAt || '')
-                );
-              });
-            }
-          },
-          () => {}
-        )
-      );
+            },
+            (err) => reportNonFatalFirestoreError(err, OperationType.LIST, 'inquiries')
+          )
+        );
+      }
     }
 
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [currentUser?.uid, isAdmin, isLiveConnected, authLoading]);
+  }, [currentUser?.uid, currentUser?.email, isFirestoreAdmin, isLiveConnected, authLoading]);
 
   // Authoritative server sync for Members, Chats, Orders, Inquiries, Notifications & Audit Logs
   useEffect(() => {
@@ -899,7 +913,7 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
 
     syncAllServerStores();
-    const timer = setInterval(syncAllServerStores, 8000);
+    const timer = setInterval(syncAllServerStores, 15000);
     return () => {
       cancelled = true;
       clearInterval(timer);
@@ -957,56 +971,167 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       headers.Authorization = `Bearer ${fanToken}`;
     }
 
-    const res = await fetch('/api/orders', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        ...input,
-        memberUid: currentUser?.uid,
-      }),
-    });
+    let handledByServer = false;
+    try {
+      const res = await fetch('/api/orders', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          ...input,
+          memberUid: currentUser?.uid,
+        }),
+      });
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (res.status !== 404 && ct.includes('application/json')) {
+        handledByServer = true;
+        const data = (await res.json().catch(() => ({}))) as {
+          order?: OrderRequest;
+          conversation?: Conversation | null;
+          error?: string;
+        };
 
-    const data = (await res.json().catch(() => ({}))) as {
-      order?: OrderRequest;
-      conversation?: Conversation | null;
-      error?: string;
-    };
+        if (!res.ok || !data.order) {
+          throw new Error(data.error || 'Could not submit your request. Please check your details.');
+        }
 
-    if (!res.ok || !data.order) {
-      throw new Error(data.error || 'Could not submit your request. Please check your details.');
+        setOrders((prev) => [data.order!, ...prev.filter((o) => o.id !== data.order!.id)]);
+        if (data.conversation) {
+          setConversations((prev) => [
+            data.conversation!,
+            ...prev.filter((c) => c.id !== data.conversation!.id),
+          ]);
+        }
+
+        const fbUid = auth.currentUser?.uid;
+        const mirrorPayload: Record<string, unknown> = {
+          referenceCode: data.order.referenceCode,
+          orderType: data.order.orderType,
+          ...(data.order.itemId ? { itemId: data.order.itemId } : {}),
+          itemTitle: data.order.itemTitle,
+          quantity: data.order.quantity,
+          ...(data.order.priceLabel ? { priceLabel: data.order.priceLabel } : {}),
+          ...(data.order.city ? { city: data.order.city } : {}),
+          customerName: data.order.customerName,
+          customerEmail: data.order.customerEmail.toLowerCase(),
+          ...(data.order.customerPhone ? { customerPhone: data.order.customerPhone } : {}),
+          ...(data.order.shippingAddress ? { shippingAddress: data.order.shippingAddress } : {}),
+          ...(data.order.notes ? { notes: data.order.notes } : {}),
+          ...(fbUid ? { memberUid: fbUid } : {}),
+          status: 'pending_review',
+          ...(data.order.conversationId ? { conversationId: data.order.conversationId } : {}),
+          createdAt: data.order.createdAt,
+        };
+        setDoc(doc(db, 'orders', data.order.id), mirrorPayload).catch((err) => {
+          reportNonFatalFirestoreError(err, OperationType.CREATE, `orders/${data.order!.id}`);
+        });
+
+        return { order: data.order, conversation: data.conversation || null };
+      }
+    } catch (err) {
+      if (handledByServer) {
+        throw err;
+      }
     }
 
-    setOrders((prev) => [data.order!, ...prev.filter((o) => o.id !== data.order!.id)]);
-    if (data.conversation) {
-      setConversations((prev) => [
-        data.conversation!,
-        ...prev.filter((c) => c.id !== data.conversation!.id),
-      ]);
-    }
-
-    // Best-effort Firestore mirror respecting security rules
+    // Direct Firestore fallback (e.g. static GitHub -> Vercel hosting)
+    const now = new Date().toISOString();
+    const orderId = `ord-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const referenceCode = `DANA-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
     const fbUid = auth.currentUser?.uid;
-    const mirrorPayload: Record<string, unknown> = {
-      referenceCode: data.order.referenceCode,
-      orderType: data.order.orderType,
-      ...(data.order.itemId ? { itemId: data.order.itemId } : {}),
-      itemTitle: data.order.itemTitle,
-      quantity: data.order.quantity,
-      ...(data.order.priceLabel ? { priceLabel: data.order.priceLabel } : {}),
-      ...(data.order.city ? { city: data.order.city } : {}),
-      customerName: data.order.customerName,
-      customerEmail: data.order.customerEmail,
-      ...(data.order.customerPhone ? { customerPhone: data.order.customerPhone } : {}),
-      ...(data.order.shippingAddress ? { shippingAddress: data.order.shippingAddress } : {}),
-      ...(data.order.notes ? { notes: data.order.notes } : {}),
-      ...(fbUid ? { memberUid: fbUid } : {}),
-      status: 'pending_review',
-      ...(data.order.conversationId ? { conversationId: data.order.conversationId } : {}),
-      createdAt: data.order.createdAt,
-    };
-    setDoc(doc(db, 'orders', data.order.id), mirrorPayload).catch(() => {});
+    let createdConv: Conversation | null = null;
 
-    return { order: data.order, conversation: data.conversation || null };
+    if (input.openChat && fbUid) {
+      const convId = `conv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const msgText = `Order Request ${referenceCode}: ${input.itemTitle} (Qty x${input.quantity})${
+        input.notes ? ` — Notes: ${input.notes}` : ''
+      }`;
+      const convPayload: Record<string, unknown> = {
+        memberUid: fbUid,
+        memberName: input.customerName.trim(),
+        memberEmail: input.customerEmail.trim().toLowerCase(),
+        subject: `Order ${referenceCode}: ${input.itemTitle.slice(0, 140)}`,
+        status: 'open',
+        requestedByMember: true,
+        ...(input.city ? { cityId: input.city } : {}),
+        segmentSnapshot: ['diary_club'],
+        lastMessage: msgText,
+        lastMessageAt: now,
+        createdAt: now,
+      };
+      try {
+        await setDoc(doc(db, 'conversations', convId), convPayload);
+        await addDoc(collection(db, 'conversations', convId, 'messages'), {
+          senderUid: fbUid,
+          senderRole: 'member',
+          senderName: input.customerName.trim(),
+          body: msgText,
+          createdAt: now,
+        });
+        createdConv = {
+          id: convId,
+          memberUid: fbUid,
+          memberName: input.customerName.trim(),
+          memberEmail: input.customerEmail.trim().toLowerCase(),
+          subject: String(convPayload.subject),
+          status: 'open',
+          requestedByMember: true,
+          lastMessage: msgText,
+          lastMessageAt: now,
+          createdAt: now,
+        };
+        setConversations((prev) => [createdConv!, ...prev.filter((c) => c.id !== convId)]);
+      } catch (convErr) {
+        reportNonFatalFirestoreError(convErr, OperationType.CREATE, `conversations/${convId}`);
+      }
+    }
+
+    const fbOrderPayload: Record<string, unknown> = {
+      referenceCode,
+      orderType: input.orderType,
+      ...(input.itemId ? { itemId: input.itemId } : {}),
+      itemTitle: input.itemTitle.trim(),
+      quantity: Math.min(20, Math.max(1, Number(input.quantity) || 1)),
+      ...(input.priceLabel ? { priceLabel: input.priceLabel } : {}),
+      ...(input.city ? { city: input.city.trim() } : {}),
+      customerName: input.customerName.trim(),
+      customerEmail: input.customerEmail.trim().toLowerCase(),
+      ...(input.customerPhone ? { customerPhone: input.customerPhone.trim() } : {}),
+      ...(input.shippingAddress ? { shippingAddress: input.shippingAddress.trim() } : {}),
+      ...(input.notes ? { notes: input.notes.trim() } : {}),
+      ...(fbUid ? { memberUid: fbUid } : {}),
+      ...(createdConv ? { conversationId: createdConv.id } : {}),
+      status: 'pending_review',
+      createdAt: now,
+    };
+
+    try {
+      await setDoc(doc(db, 'orders', orderId), fbOrderPayload);
+    } catch (err) {
+      reportNonFatalFirestoreError(err, OperationType.CREATE, `orders/${orderId}`);
+      throw new Error(formatFirebaseErrorMessage(err));
+    }
+
+    const newOrder: OrderRequest = {
+      id: orderId,
+      referenceCode,
+      orderType: input.orderType,
+      itemId: input.itemId,
+      itemTitle: input.itemTitle.trim(),
+      quantity: Number(fbOrderPayload.quantity),
+      priceLabel: input.priceLabel,
+      city: input.city?.trim(),
+      customerName: input.customerName.trim(),
+      customerEmail: input.customerEmail.trim().toLowerCase(),
+      customerPhone: input.customerPhone?.trim(),
+      shippingAddress: input.shippingAddress?.trim(),
+      notes: input.notes?.trim(),
+      memberUid: fbUid,
+      conversationId: createdConv?.id,
+      status: 'pending_review',
+      createdAt: now,
+    };
+    setOrders((prev) => [newOrder, ...prev.filter((o) => o.id !== orderId)]);
+    return { order: newOrder, conversation: createdConv };
   };
 
   const updateOrderStatus = async (
@@ -1056,7 +1181,7 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         updatedAt: now,
       },
       { merge: true }
-    ).catch(() => {});
+    ).catch((err) => reportNonFatalFirestoreError(err, OperationType.UPDATE, `orders/${id}`));
   };
 
   const deleteOrder = async (id: string) => {
@@ -1067,7 +1192,9 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         headers: { Authorization: `Bearer ${adminToken}` },
       }).catch(() => {});
     }
-    deleteDoc(doc(db, 'orders', id)).catch(() => {});
+    deleteDoc(doc(db, 'orders', id)).catch((err) =>
+      reportNonFatalFirestoreError(err, OperationType.DELETE, `orders/${id}`)
+    );
   };
 
   const updateArtistProfile = async (updates: Partial<ArtistProfile>) => {
@@ -1099,15 +1226,47 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   };
 
-  const createMemberFromAdmin = async (memberData: Omit<Member, 'uid' | 'createdAt'>) => {
+  const createMemberFromAdmin = async (
+    memberData: Omit<Member, 'uid' | 'createdAt'>,
+    password?: string
+  ) => {
+    const cleanEmail = (memberData.email || '').trim().toLowerCase();
+    const cleanName = memberData.displayName.trim();
+    const cleanPassword = (password || '').trim();
+    const now = new Date().toISOString();
+
+    if (cleanPassword && cleanPassword.length < 6) {
+      throw new Error('Password must be at least 6 characters so this account can sign in.');
+    }
+
     let uid = `member-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    // Create real Firebase Auth user via secondary app so admin stays signed in
+    if (cleanPassword.length >= 6 && cleanEmail) {
+      try {
+        const createdUid = await withSecondaryAuth(async (secAuth) => {
+          const cred = await createUserWithEmailAndPassword(secAuth, cleanEmail, cleanPassword);
+          if (cleanName) {
+            await fbUpdateProfile(cred.user, { displayName: cleanName }).catch(() => {});
+          }
+          return cred.user.uid;
+        });
+        uid = createdUid;
+      } catch (authErr) {
+        const msg = formatFirebaseErrorMessage(authErr);
+        reportNonFatalFirestoreError(authErr, OperationType.CREATE, `auth/${cleanEmail}`);
+        throw new Error(msg);
+      }
+    }
+
     let newMember: Member = {
       ...memberData,
       uid,
-      email: (memberData.email || '').trim().toLowerCase(),
-      displayName: memberData.displayName.trim(),
+      email: cleanEmail,
+      displayName: cleanName,
       createdByAdmin: true,
-      createdAt: new Date().toISOString(),
+      ...(cleanPassword ? { passwordUpdatedAt: now } : {}),
+      createdAt: now,
     };
 
     if (adminToken) {
@@ -1118,22 +1277,53 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             'Content-Type': 'application/json',
             Authorization: `Bearer ${adminToken}`,
           },
-          body: JSON.stringify(newMember),
+          body: JSON.stringify({
+            ...newMember,
+            ...(cleanPassword ? { password: cleanPassword } : {}),
+          }),
         });
-        if (res.ok) {
+        if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
           const data = (await res.json()) as { member?: Member };
           if (data.member) {
-            newMember = data.member;
-            uid = data.member.uid;
+            newMember = {
+              ...data.member,
+              uid: cleanPassword ? uid : data.member.uid,
+            };
+            uid = newMember.uid;
           }
         }
       } catch {
-        // Continue
+        // Continue to Firestore
       }
     }
 
     setMembers((prev) => [newMember, ...prev.filter((m) => m.uid !== uid)]);
-    setDoc(doc(db, 'members', uid), newMember).catch(() => {});
+
+    try {
+      await setDoc(doc(db, 'members', uid), newMember);
+      if (isAdminRole(newMember.role)) {
+        await setDoc(
+          doc(db, 'admins', uid),
+          {
+            email: cleanEmail,
+            role: newMember.role,
+            grantedAt: now,
+          },
+          { merge: true }
+        );
+      }
+    } catch (fsErr) {
+      reportNonFatalFirestoreError(fsErr, OperationType.CREATE, `members/${uid}`);
+      if (!adminToken) {
+        throw new Error(formatFirebaseErrorMessage(fsErr));
+      }
+    }
+
+    await logAuditAction('create_member', 'members', uid, {
+      email: cleanEmail,
+      role: newMember.role || 'member',
+      withAuthPassword: Boolean(cleanPassword),
+    });
     return uid;
   };
 
@@ -1149,7 +1339,28 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         body: JSON.stringify(updates),
       }).catch(() => {});
     }
-    setDoc(doc(db, 'members', uid), updates, { merge: true }).catch(() => {});
+
+    try {
+      await setDoc(doc(db, 'members', uid), updates, { merge: true });
+      if (updates.role) {
+        const targetMember = members.find((m) => m.uid === uid);
+        if (isAdminRole(updates.role)) {
+          await setDoc(
+            doc(db, 'admins', uid),
+            {
+              email: updates.email || targetMember?.email || '',
+              role: updates.role,
+              grantedAt: new Date().toISOString(),
+            },
+            { merge: true }
+          );
+        } else {
+          await deleteDoc(doc(db, 'admins', uid)).catch(() => {});
+        }
+      }
+    } catch (err) {
+      reportNonFatalFirestoreError(err, OperationType.UPDATE, `members/${uid}`);
+    }
   };
 
   const deleteMemberFromAdmin = async (uid: string) => {
@@ -1160,7 +1371,10 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         headers: { Authorization: `Bearer ${adminToken}` },
       }).catch(() => {});
     }
-    deleteDoc(doc(db, 'members', uid)).catch(() => {});
+    deleteDoc(doc(db, 'members', uid)).catch((err) =>
+      reportNonFatalFirestoreError(err, OperationType.DELETE, `members/${uid}`)
+    );
+    deleteDoc(doc(db, 'admins', uid)).catch(() => {});
   };
 
   const addRelease = async (releaseData: Omit<Release, 'id'>) => {
@@ -1500,34 +1714,92 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   const submitInquiry = async (inquiryData: Omit<Inquiry, 'id' | 'createdAt' | 'status'>) => {
-    const res = await fetch('/api/inquiries', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(inquiryData),
-    });
+    let handledByServer = false;
+    try {
+      const res = await fetch('/api/inquiries', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(inquiryData),
+      });
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (res.status !== 404 && ct.includes('application/json')) {
+        handledByServer = true;
+        const data = (await res.json().catch(() => ({}))) as {
+          inquiry?: Inquiry;
+          error?: string;
+        };
+        if (!res.ok || !data.inquiry) {
+          throw new Error(data.error || 'Could not send inquiry right now. Please try again.');
+        }
 
-    const data = (await res.json().catch(() => ({}))) as { inquiry?: Inquiry; error?: string };
-    if (!res.ok || !data.inquiry) {
-      throw new Error(data.error || 'Could not send inquiry right now. Please try again.');
+        setInquiries((prev) => [data.inquiry!, ...prev.filter((i) => i.id !== data.inquiry!.id)]);
+
+        const fbPayload: Record<string, unknown> = {
+          category: data.inquiry.category,
+          name: data.inquiry.name,
+          email: data.inquiry.email.toLowerCase(),
+          ...(data.inquiry.city ? { city: data.inquiry.city } : {}),
+          message: data.inquiry.message,
+          ...(data.inquiry.outlet ? { outlet: data.inquiry.outlet } : {}),
+          ...(data.inquiry.venueName ? { venueName: data.inquiry.venueName } : {}),
+          ...(data.inquiry.deadline ? { deadline: data.inquiry.deadline } : {}),
+          ...(data.inquiry.proposedDate ? { proposedDate: data.inquiry.proposedDate } : {}),
+          ...(data.inquiry.capacity ? { capacity: data.inquiry.capacity } : {}),
+          status: 'new',
+          createdAt: data.inquiry.createdAt,
+        };
+        setDoc(doc(db, 'inquiries', data.inquiry.id), fbPayload).catch((err) => {
+          reportNonFatalFirestoreError(err, OperationType.CREATE, `inquiries/${data.inquiry!.id}`);
+        });
+        return;
+      }
+    } catch (err) {
+      if (handledByServer) {
+        throw err;
+      }
     }
 
-    setInquiries((prev) => [data.inquiry!, ...prev.filter((i) => i.id !== data.inquiry!.id)]);
-
-    // Best-effort Firestore mirror (strict schema fields only)
+    // Direct Firestore fallback (e.g. GitHub -> Vercel static deployment)
+    const now = new Date().toISOString();
+    const inquiryId = `inq-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const fbPayload: Record<string, unknown> = {
-      category: data.inquiry.category,
-      name: data.inquiry.name,
-      email: data.inquiry.email,
-      ...(data.inquiry.city ? { city: data.inquiry.city } : {}),
-      message: data.inquiry.message,
-      ...(data.inquiry.outlet ? { outlet: data.inquiry.outlet } : {}),
-      ...(data.inquiry.deadline ? { deadline: data.inquiry.deadline } : {}),
-      ...(data.inquiry.proposedDate ? { proposedDate: data.inquiry.proposedDate } : {}),
-      ...(data.inquiry.capacity ? { capacity: data.inquiry.capacity } : {}),
+      category: inquiryData.category,
+      name: inquiryData.name.trim(),
+      email: inquiryData.email.trim().toLowerCase(),
+      ...(inquiryData.city ? { city: inquiryData.city.trim() } : {}),
+      message: inquiryData.message.trim(),
+      ...(inquiryData.outlet ? { outlet: inquiryData.outlet.trim() } : {}),
+      ...(inquiryData.venueName ? { venueName: inquiryData.venueName.trim() } : {}),
+      ...(inquiryData.deadline ? { deadline: inquiryData.deadline.trim() } : {}),
+      ...(inquiryData.proposedDate ? { proposedDate: inquiryData.proposedDate.trim() } : {}),
+      ...(inquiryData.capacity ? { capacity: inquiryData.capacity.trim() } : {}),
       status: 'new',
-      createdAt: data.inquiry.createdAt,
+      createdAt: now,
     };
-    setDoc(doc(db, 'inquiries', data.inquiry.id), fbPayload).catch(() => {});
+
+    try {
+      await setDoc(doc(db, 'inquiries', inquiryId), fbPayload);
+    } catch (err) {
+      reportNonFatalFirestoreError(err, OperationType.CREATE, `inquiries/${inquiryId}`);
+      throw new Error(formatFirebaseErrorMessage(err));
+    }
+
+    const newInquiry: Inquiry = {
+      id: inquiryId,
+      category: inquiryData.category,
+      name: inquiryData.name.trim(),
+      email: inquiryData.email.trim().toLowerCase(),
+      city: inquiryData.city?.trim(),
+      message: inquiryData.message.trim(),
+      outlet: inquiryData.outlet?.trim(),
+      venueName: inquiryData.venueName?.trim(),
+      deadline: inquiryData.deadline?.trim(),
+      proposedDate: inquiryData.proposedDate?.trim(),
+      capacity: inquiryData.capacity?.trim(),
+      status: 'new',
+      createdAt: now,
+    };
+    setInquiries((prev) => [newInquiry, ...prev.filter((i) => i.id !== inquiryId)]);
   };
 
   const updateInquiryStatus = async (
@@ -1550,7 +1822,9 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }).catch(() => {});
     }
 
-    setDoc(doc(db, 'inquiries', id), updates, { merge: true }).catch(() => {});
+    setDoc(doc(db, 'inquiries', id), updates, { merge: true }).catch((err) =>
+      reportNonFatalFirestoreError(err, OperationType.UPDATE, `inquiries/${id}`)
+    );
   };
 
   const deleteInquiry = async (id: string) => {
@@ -1561,7 +1835,9 @@ export const DatabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         headers: { Authorization: `Bearer ${adminToken}` },
       }).catch(() => {});
     }
-    deleteDoc(doc(db, 'inquiries', id)).catch(() => {});
+    deleteDoc(doc(db, 'inquiries', id)).catch((err) =>
+      reportNonFatalFirestoreError(err, OperationType.DELETE, `inquiries/${id}`)
+    );
   };
 
   const sendAdminChatMessage = async (

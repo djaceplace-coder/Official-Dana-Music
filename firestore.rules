@@ -56,7 +56,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'uid', 'email', 'displayName', 'role', 'cityId', 'segments',
           'confirmed18Plus', 'confirmed18PlusAt', 'language',
-          'notificationPrefs', 'status', 'lastLoginAt', 'createdAt'
+          'notificationPrefs', 'status', 'passwordUpdatedAt', 'lastLoginAt', 'createdAt'
         ]) &&
         data.uid == memberId &&
         data.uid == request.auth.uid &&
@@ -65,11 +65,16 @@ service cloud.firestore {
         (!('role' in data) || data.role == 'member') &&
         data.status == 'active' &&
         isOptionalString(data, 'cityId', 100) &&
-        (!('segments' in data) || (data.segments is list && data.segments.size() <= 10)) &&
+        (!('segments' in data) || (
+          data.segments is list &&
+          data.segments.size() <= 10 &&
+          (data.segments.size() == 0 || data.segments[0] is string)
+        )) &&
         (!('confirmed18Plus' in data) || data.confirmed18Plus is bool) &&
         isOptionalString(data, 'confirmed18PlusAt', 50) &&
         isOptionalString(data, 'language', 10) &&
         (!('notificationPrefs' in data) || data.notificationPrefs is map) &&
+        isOptionalString(data, 'passwordUpdatedAt', 50) &&
         isOptionalString(data, 'lastLoginAt', 50) &&
         isOptionalString(data, 'createdAt', 50);
     }
@@ -78,14 +83,19 @@ service cloud.firestore {
       return data.uid == prev.uid &&
         data.uid == memberId &&
         data.status == prev.status &&
-        (!('role' in prev) || data.role == prev.role) &&
+        ((!('role' in prev) && !('role' in data)) || (('role' in prev) && ('role' in data) && data.role == prev.role)) &&
         isRequiredString(data, 'displayName', 1, 100) &&
         isOptionalString(data, 'cityId', 100) &&
-        (!('segments' in data) || (data.segments is list && data.segments.size() <= 10)) &&
+        (!('segments' in data) || (
+          data.segments is list &&
+          data.segments.size() <= 10 &&
+          (data.segments.size() == 0 || data.segments[0] is string)
+        )) &&
         (!('confirmed18Plus' in data) || data.confirmed18Plus is bool) &&
         isOptionalString(data, 'confirmed18PlusAt', 50) &&
         isOptionalString(data, 'language', 10) &&
         (!('notificationPrefs' in data) || data.notificationPrefs is map) &&
+        isOptionalString(data, 'passwordUpdatedAt', 50) &&
         isOptionalString(data, 'lastLoginAt', 50);
     }
 
@@ -103,7 +113,11 @@ service cloud.firestore {
         data.status == 'open' &&
         (!('requestedByMember' in data) || data.requestedByMember is bool) &&
         isOptionalString(data, 'cityId', 100) &&
-        (!('segmentSnapshot' in data) || (data.segmentSnapshot is list && data.segmentSnapshot.size() <= 10)) &&
+        (!('segmentSnapshot' in data) || (
+          data.segmentSnapshot is list &&
+          data.segmentSnapshot.size() <= 10 &&
+          (data.segmentSnapshot.size() == 0 || data.segmentSnapshot[0] is string)
+        )) &&
         isOptionalString(data, 'lastMessage', 1000) &&
         isOptionalString(data, 'lastMessageAt', 50) &&
         isOptionalString(data, 'createdAt', 50);
@@ -142,7 +156,7 @@ service cloud.firestore {
       return data.keys().hasAll(['category', 'name', 'email', 'message', 'status', 'createdAt']) &&
         data.keys().hasOnly([
           'category', 'name', 'email', 'city', 'message',
-          'outlet', 'deadline', 'proposedDate', 'capacity',
+          'outlet', 'venueName', 'deadline', 'proposedDate', 'capacity',
           'status', 'createdAt'
         ]) &&
         data.category in ['fans', 'press', 'booking'] &&
@@ -151,6 +165,7 @@ service cloud.firestore {
         isOptionalString(data, 'city', 100) &&
         isRequiredString(data, 'message', 1, 3000) &&
         isOptionalString(data, 'outlet', 150) &&
+        isOptionalString(data, 'venueName', 150) &&
         isOptionalString(data, 'deadline', 50) &&
         isOptionalString(data, 'proposedDate', 50) &&
         isOptionalString(data, 'capacity', 50) &&
@@ -203,6 +218,33 @@ service cloud.firestore {
         data.keys().hasOnly(['offerId', 'timestamp']) &&
         isRequiredString(data, 'offerId', 1, 128) &&
         isRequiredString(data, 'timestamp', 1, 50);
+    }
+
+    function isValidMemberSignupAudit(data, logId) {
+      return logId == ('signup_' + request.auth.uid) &&
+        data.keys().hasAll([
+          'actorUid', 'actorEmail', 'actorRole', 'action',
+          'targetCollection', 'targetId', 'timestamp'
+        ]) &&
+        data.keys().hasOnly([
+          'actorUid', 'actorEmail', 'actorRole', 'action',
+          'targetCollection', 'targetId', 'details', 'timestamp'
+        ]) &&
+        data.actorUid == request.auth.uid &&
+        isRequiredString(data, 'actorEmail', 3, 150) &&
+        data.actorRole == 'member' &&
+        data.action == 'MEMBER_SIGNUP' &&
+        data.targetCollection == 'members' &&
+        data.targetId == request.auth.uid &&
+        isRequiredString(data, 'timestamp', 1, 50) &&
+        (!('details' in data) || (
+          data.details is map &&
+          data.details.keys().hasOnly(['email', 'displayName', 'cityId', 'source']) &&
+          isOptionalString(data.details, 'email', 150) &&
+          isOptionalString(data.details, 'displayName', 100) &&
+          isOptionalString(data.details, 'cityId', 100) &&
+          isOptionalString(data.details, 'source', 50)
+        ));
     }
 
     // ---------------------------------------------------------
@@ -305,7 +347,8 @@ service cloud.firestore {
           isValidMemberSelfUpdate(incoming(), existing(), memberId) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'cityId', 'segments', 'confirmed18Plus',
-            'confirmed18PlusAt', 'language', 'notificationPrefs', 'lastLoginAt'
+            'confirmed18PlusAt', 'language', 'notificationPrefs',
+            'passwordUpdatedAt', 'lastLoginAt'
           ])
         )
       );
@@ -425,7 +468,10 @@ service cloud.firestore {
     match /audit_log/{logId} {
       allow get: if isValidId(logId) && isAdmin();
       allow list: if isAdmin();
-      allow create: if isValidId(logId) && isAdmin();
+      allow create: if isValidId(logId) && (
+        isAdmin() ||
+        (isSignedIn() && isValidMemberSignupAudit(incoming(), logId))
+      );
       allow update, delete: if false;
     }
   }

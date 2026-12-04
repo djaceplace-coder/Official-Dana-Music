@@ -266,6 +266,7 @@ export interface Member {
   status: 'active' | 'suspended' | 'removed';
   adminNotes?: string;
   createdByAdmin?: boolean;
+  passwordUpdatedAt?: string;
   lastLoginAt?: string;
   createdAt?: string;
 }

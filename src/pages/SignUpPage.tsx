@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -19,7 +20,7 @@ interface SignUpPageProps {
 }
 
 export const SignUpPage: React.FC<SignUpPageProps> = ({ navigate }) => {
-  const { signUp } = useAuth();
+  const { signUp, lastFirebaseError, clearLastFirebaseError } = useAuth();
   const { cities } = useDatabase();
 
   const [displayName, setDisplayName] = useState('');
@@ -56,6 +57,7 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({ navigate }) => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    clearLastFirebaseError();
 
     if (!displayName.trim()) {
       setError('Please enter your name for your Diary Club member pass.');
@@ -96,11 +98,13 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({ navigate }) => {
     }
   };
 
+  const displayError = error || (lastFirebaseError ? lastFirebaseError.message : '');
+
   return (
     <div className="max-w-lg mx-auto py-8 pb-20 space-y-6">
       <SEOHead
         title="Join the Diary Club — DANA Official"
-        description="Create your free DANA Diary Club account on officialdanamusic.online for Swiss & German tour presales and vinyl drops."
+        description="Create your free DANA Diary Club account on officialdanamusic.online with any email address for instant access to tour presales and vinyl drops."
         canonicalPath="/signup"
       />
 
@@ -113,14 +117,15 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({ navigate }) => {
             Join the Diary Club
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
-            Create your official DANA member pass with your email and password to unlock Swiss &amp;
-            German tour alerts and vinyl drops.
+            Create your free DANA member pass using any email and password — instant login with no
+            email verification step required.
           </p>
         </div>
 
-        {error && (
-          <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-400">
-            {error}
+        {displayError && (
+          <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-400 flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span className="leading-relaxed">{displayError}</span>
           </div>
         )}
 
@@ -326,7 +331,7 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({ navigate }) => {
         <div className="pt-4 border-t border-[var(--border-subtle)] flex items-center justify-between text-xs text-[var(--text-muted)]">
           <span className="inline-flex items-center gap-1">
             <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent)]" />
-            <span>Email &amp; Password Auth</span>
+            <span>Firebase Secured Auth</span>
           </span>
           <button
             onClick={() => navigate('/signin')}

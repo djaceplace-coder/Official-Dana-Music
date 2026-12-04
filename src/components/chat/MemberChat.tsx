@@ -18,6 +18,11 @@ import {
   setDoc,
 } from 'firebase/firestore';
 import { auth, db } from '../../firebase/config';
+import {
+  OperationType,
+  formatFirebaseErrorMessage,
+  reportNonFatalFirestoreError,
+} from '../../firebase/errors';
 import { useAuth } from '../../context/AuthContext';
 import { useDatabase } from '../../context/DatabaseContext';
 import { ChatMediaAttachment, Message } from '../../types/database';
@@ -52,6 +57,7 @@ export const MemberChat: React.FC = () => {
   const [sending, setSending] = useState(false);
   const [pendingMedia, setPendingMedia] = useState<ChatMediaAttachment | null>(null);
   const [mediaError, setMediaError] = useState('');
+  const [chatError, setChatError] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -121,7 +127,12 @@ export const MemberChat: React.FC = () => {
           }, 60);
         },
         (err) => {
-          console.warn('Chat messages listener warning:', err.message);
+          reportNonFatalFirestoreError(
+            err,
+            OperationType.LIST,
+            `conversations/${activeConv.id}/messages`
+          );
+          setChatError(formatFirebaseErrorMessage(err));
         }
       );
     }
@@ -165,6 +176,7 @@ export const MemberChat: React.FC = () => {
   const handleStartConversation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser || !newMessage.trim()) return;
+    setChatError('');
     setCreatingConv(true);
 
     try {
@@ -234,7 +246,8 @@ export const MemberChat: React.FC = () => {
       setSubject('');
       setPendingMedia(null);
     } catch (err) {
-      console.error('Failed to start conversation:', err);
+      reportNonFatalFirestoreError(err, OperationType.CREATE, 'conversations');
+      setChatError(formatFirebaseErrorMessage(err));
     } finally {
       setCreatingConv(false);
     }
@@ -244,6 +257,7 @@ export const MemberChat: React.FC = () => {
     e.preventDefault();
     if (!currentUser || !activeConv || (!newMessage.trim() && !pendingMedia)) return;
 
+    setChatError('');
     setSending(true);
     try {
       const bodyText = newMessage.trim() || (pendingMedia ? `Shared photo: ${pendingMedia.name}` : '');
@@ -298,7 +312,12 @@ export const MemberChat: React.FC = () => {
       setNewMessage('');
       setPendingMedia(null);
     } catch (err) {
-      console.error('Failed to send message:', err);
+      reportNonFatalFirestoreError(
+        err,
+        OperationType.CREATE,
+        `conversations/${activeConv.id}/messages`
+      );
+      setChatError(formatFirebaseErrorMessage(err));
     } finally {
       setSending(false);
     }
@@ -379,6 +398,12 @@ export const MemberChat: React.FC = () => {
               {conv.subject || 'Support Thread'}
             </button>
           ))}
+        </div>
+      )}
+
+      {chatError && (
+        <div className="mx-4 mt-3 p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-[11px] text-red-400">
+          {chatError}
         </div>
       )}
 

@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  AlertTriangle,
   Calendar,
   Clock,
   Disc3,
@@ -14,6 +15,7 @@ import {
   Tag,
   Ticket,
   Users,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useDatabase } from '../../context/DatabaseContext';
@@ -32,7 +34,12 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   onExitToSite,
   children,
 }) => {
-  const { lockAdminConsole, adminLockEnabled } = useAuth();
+  const {
+    lockAdminConsole,
+    adminLockEnabled,
+    lastFirebaseError,
+    clearLastFirebaseError,
+  } = useAuth();
   const { copyItems, inquiries, orders, shows, releases, offers, members, merchItems } = useDatabase();
 
   const pendingCopy = copyItems.filter((c) => c.status === 'pending').length;
@@ -98,7 +105,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 : 'text-amber-300 border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20'
             }`}
           >
-            {adminLockEnabled ? 'Password Lock: ON' : 'Password Lock: OFF'}
+            {adminLockEnabled ? 'Passcode Lock: ON' : 'Passcode Lock: OFF'}
           </button>
           <button
             onClick={handleLockOrExit}
@@ -149,7 +156,28 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
         </aside>
 
         {/* Content View */}
-        <main className="flex-1 p-6 md:p-8 overflow-y-auto">{children}</main>
+        <main className="flex-1 p-6 md:p-8 overflow-y-auto space-y-5">
+          {lastFirebaseError && (
+            <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-300 flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Firestore Notice:</strong> {lastFirebaseError.message}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={clearLastFirebaseError}
+                className="text-red-300 hover:text-white"
+                aria-label="Dismiss error"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {children}
+        </main>
       </div>
     </div>
   );

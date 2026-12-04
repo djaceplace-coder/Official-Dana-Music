@@ -761,6 +761,20 @@ async function startServer() {
 
     memberRecords.push({ uid, email, salt, hash, member });
     saveMembersStore(memberRecords);
+    appendAudit({
+      actorUid: uid,
+      actorEmail: email,
+      actorRole: 'member',
+      action: 'MEMBER_SIGNUP',
+      targetCollection: 'members',
+      targetId: uid,
+      details: {
+        email,
+        displayName,
+        ...(cityId ? { cityId } : {}),
+        source: 'direct_signup',
+      },
+    });
 
     const { token, expiresAt } = signFanToken(uid, email, rememberMe);
     res.status(201).json({
@@ -882,6 +896,20 @@ async function startServer() {
     // Unusable placeholder credentials (auth handled by Firebase for this account)
     memberRecords.push({ uid, email, salt: '', hash: '', member });
     saveMembersStore(memberRecords);
+    appendAudit({
+      actorUid: uid,
+      actorEmail: email,
+      actorRole: 'member',
+      action: 'MEMBER_SIGNUP',
+      targetCollection: 'members',
+      targetId: uid,
+      details: {
+        email,
+        displayName,
+        ...(cityId ? { cityId } : {}),
+        source: 'firebase_signup',
+      },
+    });
     res.status(201).json({ synced: true, member });
   });
 
@@ -949,6 +977,46 @@ async function startServer() {
 
     saveMembersStore(memberRecords);
     res.json({ member: record.member });
+  });
+
+  app.post('/api/auth/change-password', requireFanAuth, (req: Request, res: Response) => {
+    const payload = res.locals.fanSession as FanTokenPayload;
+    const record = memberRecords.find((r) => r.uid === payload.uid);
+    if (!record) {
+      res.status(404).json({ error: 'Member account not found.' });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
+    const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+
+    if (newPassword.length < 6 || newPassword.length > 200) {
+      res.status(400).json({ error: 'New password must be between 6 and 200 characters.' });
+      return;
+    }
+
+    if (record.hash && record.salt) {
+      if (!currentPassword || !verifySecret(currentPassword, record.salt, record.hash)) {
+        res.status(401).json({ error: 'Current password is incorrect.' });
+        return;
+      }
+    }
+
+    const nextSalt = crypto.randomBytes(16).toString('hex');
+    record.salt = nextSalt;
+    record.hash = hashSecret(newPassword, nextSalt);
+    saveMembersStore(memberRecords);
+    appendAudit({
+      actorUid: record.uid,
+      actorEmail: record.email,
+      actorRole: record.member.role || 'member',
+      action: 'MEMBER_PASSWORD_CHANGED',
+      targetCollection: 'members',
+      targetId: record.uid,
+      details: { email: record.email },
+    });
+    res.json({ updated: true });
   });
 
   app.post('/api/auth/logout', (req: Request, res: Response) => {
@@ -2251,6 +2319,60 @@ async function startServer() {
         updated: true,
         lockEnabled: true,
         hasPassword: true,
+        hasRecoveryWord: true,
+        token,
+        expiresAt,
+        passcodeUpdatedAt: now,
+      });
+      return;
+    }
+
+    if (action === 'update_recovery') {
+      const recoveryWordRaw =
+        typeof req.body?.recoveryWord === 'string' ? req.body.recoveryWord : '';
+      const normalizedRecovery = normalizeRecoveryWord(recoveryWordRaw);
+      if (normalizedRecovery.length < RECOVERY_WORD_MIN_LEN) {
+        res.status(400).json({
+          error: `Recovery phrase must be at least ${RECOVERY_WORD_MIN_LEN} characters.`,
+        });
+        return;
+      }
+      if (normalizedRecovery.length > RECOVERY_WORD_MAX_LEN) {
+        res.status(400).json({
+          error: `Recovery phrase cannot exceed ${RECOVERY_WORD_MAX_LEN} characters.`,
+        });
+        return;
+      }
+
+      const nextVer = passcodeVersion + 1;
+      const recoverySalt = crypto.randomBytes(16).toString('hex');
+      const recoveryHash = hashSecret(normalizedRecovery, recoverySalt);
+
+      activeAdminLock = {
+        ...activeAdminLock,
+        recoverySalt,
+        recoveryHash,
+        updatedAt: now,
+        version: nextVer,
+      };
+      passcodeVersion = nextVer;
+      saveAdminLockRecord(activeAdminLock);
+
+      appendAudit({
+        actorUid: 'dana-admin',
+        actorEmail: 'management@officialdanamusic.online',
+        actorRole: 'super_admin',
+        action: 'UPDATE_ADMIN_RECOVERY_PHRASE',
+        targetCollection: 'admin_security',
+        targetId: 'admin_lock',
+        details: { enabled: activeAdminLock.enabled },
+      });
+
+      const { token, expiresAt } = signAdminToken();
+      res.json({
+        updated: true,
+        lockEnabled: activeAdminLock.enabled,
+        hasPassword: Boolean(activeAdminLock.passwordHash),
         hasRecoveryWord: true,
         token,
         expiresAt,
